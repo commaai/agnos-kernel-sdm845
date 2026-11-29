@@ -1429,6 +1429,36 @@ static const struct of_device_id fts_match_table[] = {
 	{ },
 };
 
+/*
+ * A touch that wakes the system is replayed as soon as irqs resume, before
+ * the i2c controller can runtime resume, and the touch read would fail. Hold
+ * the irq off until resume; it stays armed as a wake irq while disabled.
+ */
+static int fts_pm_suspend_noirq(struct device *dev)
+{
+	struct fts_ts_data *data = dev_get_drvdata(dev);
+
+	disable_irq(data->client->irq);
+	data->irq_held = true;
+	return 0;
+}
+
+static int fts_pm_resume(struct device *dev)
+{
+	struct fts_ts_data *data = dev_get_drvdata(dev);
+
+	if (data->irq_held) {
+		data->irq_held = false;
+		enable_irq(data->client->irq);
+	}
+	return 0;
+}
+
+static const struct dev_pm_ops fts_pm_ops = {
+	.suspend_noirq = fts_pm_suspend_noirq,
+	.resume = fts_pm_resume,
+};
+
 static struct i2c_driver fts_ts_driver = {
 	.probe = fts_ts_probe,
 	.remove = fts_ts_remove,
@@ -1437,6 +1467,7 @@ static struct i2c_driver fts_ts_driver = {
 		.owner = THIS_MODULE,
 		.of_match_table = fts_match_table,
 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+		.pm = &fts_pm_ops,
 	},
 	.id_table = fts_ts_id,
 };

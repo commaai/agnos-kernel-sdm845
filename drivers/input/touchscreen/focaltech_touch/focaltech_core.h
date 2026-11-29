@@ -156,6 +156,7 @@ struct fts_ts_data {
 	struct mutex report_mutex;
 	u16 addr;
 	bool suspended;
+	bool irq_held;
 	u8 fw_ver[3];
 	u8 fw_vendor_id;
 	int touchs;

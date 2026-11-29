@@ -86,6 +86,7 @@
     focaltech,reset-gpio = <&tlmm 104 0>;
     focaltech,irq-gpio = <&tlmm 125 0x2002>;
     focaltech,display-coords = <0 0 240 536>;
+    wakeup-source;  /* gpio125 is PDC wake capable */
   };
 };
 
