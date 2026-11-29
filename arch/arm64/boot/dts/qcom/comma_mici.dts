@@ -41,6 +41,31 @@
   };
 };
 
+/*
+ * LVS1 (camera IO, IMU, u-blox incl. V_BCKP) is on while APPS is awake and off
+ * in system suspend: active-set vote only, sleep-set vote 0. This relies on
+ * lpm_levels.sleep_disabled=1 (kernel cmdline); without it the sleep set also
+ * applies whenever all CPUs idle while awake. L19 stays on: turning it off in
+ * suspend too back-powers the cameras through their IO rail (+36 mW).
+ */
+&pm8998_lvs1 {
+  qcom,set = <RPMH_REGULATOR_SET_ACTIVE>;
+};
+
+&soc {
+  rpmh-regulator-vsa1 {
+    /* send the sleep-set vote once both subnodes have probed */
+    qcom,send-defaults;
+    regulator-lvs1-so {
+      regulator-name = "pm8998_lvs1_so";
+      qcom,set = <RPMH_REGULATOR_SET_SLEEP>;
+      regulator-min-microvolt = <1800000>;
+      regulator-max-microvolt = <1800000>;
+      qcom,init-enable = <0>;
+    };
+  };
+};
+
 &qupv3_se10_i2c {
   /* Not populated on mici; probing it costs ~500ms at boot. */
   /delete-node/ ti_ina321@40;
