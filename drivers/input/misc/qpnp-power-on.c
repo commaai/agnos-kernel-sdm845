@@ -1113,6 +1113,13 @@ static irqreturn_t qpnp_cblpwr_irq(int irq, void *_pon)
 	int rc;
 	struct qpnp_pon *pon = _pon;
 
+	/*
+	 * The IRQ only aborts suspend by itself once it is wake-armed in the
+	 * noirq phase. Report a wakeup event so an edge earlier in suspend
+	 * entry aborts it too; CBLPWR_N is held as a level, so there is no
+	 * second edge to wake on.
+	 */
+	pm_wakeup_event(&pon->pdev->dev, 0);
 	rc = qpnp_pon_input_dispatch(pon, PON_CBLPWR);
 	if (rc)
 		dev_err(&pon->pdev->dev, "Unable to send input event\n");

@@ -24,6 +24,23 @@
 #include "comma_common.dtsi"
 #include "dsi-panel-bantian.dtsi"
 
+/* panda bootkick -> PM8998 CBLPWR_N: wake from suspend on ignition */
+&spmi_bus {
+  qcom,pm8998@0 {
+    qcom,power-on@800 {
+      interrupts = <0x0 0x8 0x0 IRQ_TYPE_NONE>, <0x0 0x8 0x1 IRQ_TYPE_NONE>,
+                   <0x0 0x8 0x4 IRQ_TYPE_NONE>, <0x0 0x8 0x5 IRQ_TYPE_NONE>,
+                   <0x0 0x8 0x2 IRQ_TYPE_NONE>;
+      interrupt-names = "kpdpwr", "resin", "resin-bark", "kpdpwr-resin-bark", "cblpwr";
+      qcom,pon_4 {
+        qcom,pon-type = <2>;  /* PON_CBLPWR */
+        qcom,pull-up = <1>;   /* as the bootloader left it (PON_PULL_CTL 0x870 = 0x0f) */
+        linux,code = <143>;   /* KEY_WAKEUP */
+      };
+    };
+  };
+};
+
 &qupv3_se10_i2c {
   /* Not populated on mici; probing it costs ~500ms at boot. */
   /delete-node/ ti_ina321@40;
