@@ -71,6 +71,7 @@ struct qpnp_tm_chip {
 	unsigned int			prev_stage;
 	unsigned int			base;
 	struct iio_channel		*adc;
+	bool				initialized;
 };
 
 /* This array maps from GEN2 alarm state to GEN1 alarm stage */
@@ -164,7 +165,13 @@ static int qpnp_tm_get_temp(void *data, int *temp)
 	if (!temp)
 		return -EINVAL;
 
-	if (IS_ERR(chip->adc)) {
+	/*
+	 * Registering the thermal zone reads the temperature once. Use the
+	 * alarm stage for that read: the ADC's first conversion isn't ready
+	 * yet that early in boot, and waiting for it holds up the deferred
+	 * probe pass (and with it the root mount) for a few hundred ms.
+	 */
+	if (IS_ERR(chip->adc) || !chip->initialized) {
 		ret = qpnp_tm_update_temp_no_adc(chip);
 		if (ret < 0)
 			return ret;
@@ -318,6 +325,8 @@ static int qpnp_tm_probe(struct platform_device *pdev)
 		ret = PTR_ERR(chip->tz_dev);
 		goto fail;
 	}
+
+	chip->initialized = true;
 
 	return 0;
 
