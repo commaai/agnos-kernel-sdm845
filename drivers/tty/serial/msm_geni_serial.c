@@ -164,6 +164,7 @@ struct msm_geni_serial_port {
 	void *ipc_log_misc;
 	unsigned int cur_baud;
 	int ioctl_count;
+	bool open_vote;
 	int edge_count;
 	bool manual_flow;
 };
@@ -1619,6 +1620,12 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 			msm_port->ioctl_count = 0;
 		}
 		msm_geni_serial_power_off(uport);
+		if (msm_port->open_vote) {
+			/* suspend now, a pending autosuspend fails system suspend */
+			msm_port->open_vote = false;
+			if (atomic_read(&uport->dev->power.usage_count))
+				pm_runtime_put_sync_suspend(uport->dev);
+		}
 		if (msm_port->wakeup_irq > 0) {
 			irq_set_irq_wake(msm_port->wakeup_irq, 0);
 			disable_irq(msm_port->wakeup_irq);
@@ -1768,6 +1775,11 @@ static int msm_geni_serial_startup(struct uart_port *uport)
 		}
 	}
 	IPC_LOG_MSG(msm_port->ipc_log_misc, "%s\n", __func__);
+	/* keep the startup vote until shutdown() */
+	if (likely(!uart_console(uport)) && !msm_port->open_vote) {
+		msm_port->open_vote = true;
+		return ret;
+	}
 exit_startup:
 	if (likely(!uart_console(uport)))
 		msm_geni_serial_power_off(&msm_port->uport);
@@ -2543,13 +2555,14 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 								GFP_KERNEL);
 	} else {
 		pm_runtime_set_suspended(&pdev->dev);
-    /*
-    > Writing "-1" to power/autosuspend_delay_ms and writing "on" to
-    > power/control do essentially the same thing -- they both prevent the
-    > device from being autosuspended.
-    Writing "on" doesn't seem to work. Hardcoding -1 for the delay.
-    */
-		pm_runtime_set_autosuspend_delay(&pdev->dev, -1);
+		/*
+		 * The port holds a runtime PM vote from startup() to shutdown()
+		 * (open to last close), so it never autosuspends while open.
+		 * A delay of -1 here instead pinned it on forever after the
+		 * first open, which blocked system suspend (-EBUSY in
+		 * suspend_noirq) once e.g. pigeond had run and exited.
+		 */
+		pm_runtime_set_autosuspend_delay(&pdev->dev, 100);
 		pm_runtime_use_autosuspend(&pdev->dev);
 		pm_runtime_enable(&pdev->dev);
 	}
@@ -2604,7 +2617,8 @@ static int msm_geni_serial_runtime_suspend(struct device *dev)
 		dev_err(dev, "%s: Error ret %d\n", __func__, ret);
 		goto exit_runtime_suspend;
 	}
-	if (port->wakeup_irq > 0) {
+	/* the wakeup irq only has a handler while the port is open */
+	if (port->wakeup_irq > 0 && port->open_vote) {
 		port->edge_count = 0;
 		enable_irq(port->wakeup_irq);
 	}

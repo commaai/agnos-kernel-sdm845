@@ -2736,6 +2736,18 @@ static int ipa3_ssr_notifier_cb(struct notifier_block *this,
 		       atomic_read(&rmnet_ipa3_ctx->is_ssr))
 			platform_driver_register(&rmnet_ipa_driver);
 
+		/*
+		 * The BEFORE_POWERUP proxy vote is normally dropped when the
+		 * modem loads the IPA uC or finishes its QMI init. The
+		 * WLAN-only MPSS on comma devices does neither, so the vote
+		 * (IPA clocks + a DDR vote in the sleep set) leaked whenever
+		 * BEFORE_POWERUP raced in after rmnet_ipa's init, and AOSS
+		 * sleep / CX collapse never happened. The modem is up now.
+		 */
+		if (ipa3_ctx->ipa_hw_type != IPA_HW_v4_0 &&
+		    !ipa3_ctx->uc_ctx.uc_loaded)
+			ipa3_proxy_clk_unvote();
+
 		IPAWANINFO("IPA AFTER_POWERUP handling is complete\n");
 		break;
 	default:

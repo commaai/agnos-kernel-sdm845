@@ -24,6 +24,48 @@
 #include "comma_common.dtsi"
 #include "dsi-panel-bantian.dtsi"
 
+/* panda bootkick -> PM8998 CBLPWR_N: wake from suspend on ignition */
+&spmi_bus {
+  qcom,pm8998@0 {
+    qcom,power-on@800 {
+      interrupts = <0x0 0x8 0x0 IRQ_TYPE_NONE>, <0x0 0x8 0x1 IRQ_TYPE_NONE>,
+                   <0x0 0x8 0x4 IRQ_TYPE_NONE>, <0x0 0x8 0x5 IRQ_TYPE_NONE>,
+                   <0x0 0x8 0x2 IRQ_TYPE_NONE>;
+      interrupt-names = "kpdpwr", "resin", "resin-bark", "kpdpwr-resin-bark", "cblpwr";
+      qcom,pon_4 {
+        qcom,pon-type = <2>;  /* PON_CBLPWR */
+        qcom,pull-up = <1>;   /* as the bootloader left it (PON_PULL_CTL 0x870 = 0x0f) */
+        linux,code = <143>;   /* KEY_WAKEUP */
+      };
+    };
+  };
+};
+
+/*
+ * LVS1 (camera IO, IMU, u-blox incl. V_BCKP) is on while APPS is awake and off
+ * in system suspend: active-set vote only, sleep-set vote 0. This relies on
+ * lpm_levels.sleep_disabled=1 (kernel cmdline); without it the sleep set also
+ * applies whenever all CPUs idle while awake. L19 stays on: turning it off in
+ * suspend too back-powers the cameras through their IO rail (+36 mW).
+ */
+&pm8998_lvs1 {
+  qcom,set = <RPMH_REGULATOR_SET_ACTIVE>;
+};
+
+&soc {
+  rpmh-regulator-vsa1 {
+    /* send the sleep-set vote once both subnodes have probed */
+    qcom,send-defaults;
+    regulator-lvs1-so {
+      regulator-name = "pm8998_lvs1_so";
+      qcom,set = <RPMH_REGULATOR_SET_SLEEP>;
+      regulator-min-microvolt = <1800000>;
+      regulator-max-microvolt = <1800000>;
+      qcom,init-enable = <0>;
+    };
+  };
+};
+
 &qupv3_se10_i2c {
   /* Not populated on mici; probing it costs ~500ms at boot. */
   /delete-node/ ti_ina321@40;
@@ -44,6 +86,7 @@
     focaltech,reset-gpio = <&tlmm 104 0>;
     focaltech,irq-gpio = <&tlmm 125 0x2002>;
     focaltech,display-coords = <0 0 240 536>;
+    wakeup-source;  /* gpio125 is PDC wake capable */
   };
 };
 
