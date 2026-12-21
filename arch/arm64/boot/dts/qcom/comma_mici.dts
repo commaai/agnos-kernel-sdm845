@@ -293,6 +293,11 @@ status = "ok";
   };
 };
 
+/* IR LED at /sys/class/leds/ir:torch */
+&flash_led {
+  comma,ir-torch;
+};
+
 /* Limit max IR LED current */
 &pmi8998_torch2 {
   qcom,max-current = <300>;

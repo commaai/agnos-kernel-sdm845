@@ -310,6 +310,9 @@ struct qpnp_flash_led {
 	struct regmap			*regmap;
 	struct flash_node_data		*fnode;
 	struct flash_switch_data	*snode;
+	struct led_classdev		ir_cdev;
+	struct flash_node_data		*ir_fnode;
+	struct flash_switch_data	*ir_snode;
 	struct power_supply		*bms_psy;
 	struct power_supply		*main_psy;
 	struct power_supply		*usb_psy;
@@ -1745,6 +1748,52 @@ static void qpnp_flash_led_brightness_set(struct led_classdev *led_cdev,
 	spin_unlock(&led->lock);
 }
 
+/* scales the brightness to the torch's max current, like leds-qcom-flash */
+static void qpnp_flash_led_ir_brightness_set(struct led_classdev *led_cdev,
+						enum led_brightness value)
+{
+	struct qpnp_flash_led *led =
+			container_of(led_cdev, struct qpnp_flash_led, ir_cdev);
+	int current_ma = value * led->ir_fnode->max_current / LED_FULL;
+	int rc;
+
+	spin_lock(&led->lock);
+
+	/* a new current is only programmed when the switch turns on */
+	rc = qpnp_flash_led_switch_set(led->ir_snode, false);
+	if (rc >= 0) {
+		qpnp_flash_led_node_set(led->ir_fnode, current_ma);
+		if (current_ma)
+			rc = qpnp_flash_led_switch_set(led->ir_snode, true);
+	}
+	if (rc < 0)
+		pr_err("Failed to set IR torch rc=%d\n", rc);
+
+	spin_unlock(&led->lock);
+}
+
+/* one LED for the torch and switch pair that drives the IR LED */
+static int qpnp_flash_led_register_ir_torch(struct qpnp_flash_led *led)
+{
+	int i;
+
+	for (i = 0; i < led->num_fnodes; i++)
+		if (!strcmp(led->fnode[i].cdev.name, "led:torch_2"))
+			led->ir_fnode = &led->fnode[i];
+
+	for (i = 0; i < led->num_snodes; i++)
+		if (!strcmp(led->snode[i].cdev.name, "led:switch_2"))
+			led->ir_snode = &led->snode[i];
+
+	if (!led->ir_fnode || !led->ir_snode)
+		return -ENODEV;
+
+	led->ir_cdev.name = "ir:torch";
+	led->ir_cdev.max_brightness = LED_FULL;
+	led->ir_cdev.brightness_set = qpnp_flash_led_ir_brightness_set;
+	return devm_led_classdev_register(&led->pdev->dev, &led->ir_cdev);
+}
+
 static ssize_t qpnp_flash_led_prepare_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
@@ -2850,6 +2899,15 @@ static int qpnp_flash_led_probe(struct platform_device *pdev)
 	spin_lock_init(&led->lock);
 
 	dev_set_drvdata(&pdev->dev, led);
+
+	if (of_property_read_bool(node, "comma,ir-torch")) {
+		rc = qpnp_flash_led_register_ir_torch(led);
+		if (rc < 0) {
+			pr_err("Unable to register IR torch, rc=%d\n", rc);
+			j = 0;
+			goto sysfs_fail;
+		}
+	}
 
 	return 0;
 
