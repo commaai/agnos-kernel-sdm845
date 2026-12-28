@@ -1636,18 +1636,27 @@ static void ufshcd_gate_work(struct work_struct *work)
 	 * state to CLKS_ON.
 	 */
 	if (hba->clk_gating.is_suspended ||
-		(hba->clk_gating.state != REQ_CLKS_OFF)) {
-		hba->clk_gating.state = CLKS_ON;
-		trace_ufshcd_clk_gating(dev_name(hba->dev),
-			hba->clk_gating.state);
-		goto rel_lock;
-	}
+	    (hba->clk_gating.state != REQ_CLKS_OFF))
+		goto keep_clks_on;
 
 	if (hba->clk_gating.active_reqs
 		|| hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL
 		|| hba->lrb_in_use || hba->outstanding_tasks
 		|| hba->active_uic_cmd || hba->uic_async_done)
 		goto rel_lock;
+
+	/*
+	 * Auto-Hibern8 support disables manual entry during gating. Check
+	 * the programmed timer while the clocks are on: its scale bits
+	 * can still be set when the timeout is zero. Keep the entire
+	 * clock path up for an active link in that case, since a variant
+	 * can also gate the PHY reference clock from setup_clocks().
+	 */
+	if (ufshcd_is_auto_hibern8_supported(hba) &&
+	    ufshcd_is_link_active(hba) &&
+	    !(ufshcd_readl(hba, REG_AUTO_HIBERN8_IDLE_TIMER) &
+	      AUTO_HIBERN8_IDLE_TIMER_MASK))
+		goto keep_clks_on;
 
 	spin_unlock_irqrestore(hba->host->host_lock, flags);
 
@@ -1671,8 +1680,8 @@ static void ufshcd_gate_work(struct work_struct *work)
 	}
 
 	/*
-	 * If auto hibern8 is supported then the link will already
-	 * be in hibern8 state and the ref clock can be gated.
+	 * With the auto-Hibern8 timer armed, the idle timeout is
+	 * shorter than the gating delay and the ref clock can be gated.
 	 */
 	if ((ufshcd_is_auto_hibern8_supported(hba) ||
 	     !ufshcd_is_link_active(hba)) && !hba->no_ref_clk_gating)
@@ -1703,6 +1712,11 @@ rel_lock:
 	spin_unlock_irqrestore(hba->host->host_lock, flags);
 out:
 	return;
+
+keep_clks_on:
+	hba->clk_gating.state = CLKS_ON;
+	trace_ufshcd_clk_gating(dev_name(hba->dev), hba->clk_gating.state);
+	goto rel_lock;
 }
 
 /* host lock must be held before calling this variant */
