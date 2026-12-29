@@ -17,13 +17,15 @@
 #include <linux/ioctl.h>
 #include <linux/list.h>
 #include <linux/module.h>
-#include <linux/of_platform.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_opp.h>
 #include <linux/slab.h>
 #include <linux/types.h>
 #include <linux/version.h>
 #include <linux/io.h>
 #include "msm_vidc_internal.h"
+#include "msm_vidc_common.h"
 #include "msm_vidc_debug.h"
 
 
@@ -36,42 +38,11 @@
 	.low_power_cycles = lp	\
 }
 
-#define EFUSE_ENTRY(sa, s, m, sh, p) \
-{	\
-	.start_address = sa,		\
-	.size = s,	\
-	.mask = m,	\
-	.shift = sh,	\
-	.purpose = p	\
-}
-
-static struct msm_vidc_codec_data default_codec_data[] =  {
-	CODEC_ENTRY(V4L2_PIX_FMT_H264, MSM_VIDC_ENCODER, 125, 675, 320),
-	CODEC_ENTRY(V4L2_PIX_FMT_H264, MSM_VIDC_DECODER, 125, 675, 320),
-};
-
 static struct msm_vidc_codec_data sdm845_codec_data[] =  {
 	CODEC_ENTRY(V4L2_PIX_FMT_H264, MSM_VIDC_ENCODER, 125, 675, 320),
 	CODEC_ENTRY(V4L2_PIX_FMT_HEVC, MSM_VIDC_ENCODER, 125, 675, 320),
-	CODEC_ENTRY(V4L2_PIX_FMT_VP8, MSM_VIDC_ENCODER, 125, 675, 320),
-	CODEC_ENTRY(V4L2_PIX_FMT_TME, MSM_VIDC_ENCODER, 0, 540, 540),
-	CODEC_ENTRY(V4L2_PIX_FMT_MPEG2, MSM_VIDC_DECODER, 50, 200, 200),
 	CODEC_ENTRY(V4L2_PIX_FMT_H264, MSM_VIDC_DECODER, 50, 200, 200),
 	CODEC_ENTRY(V4L2_PIX_FMT_HEVC, MSM_VIDC_DECODER, 50, 200, 200),
-	CODEC_ENTRY(V4L2_PIX_FMT_VP8, MSM_VIDC_DECODER, 50, 200, 200),
-	CODEC_ENTRY(V4L2_PIX_FMT_VP9, MSM_VIDC_DECODER, 50, 200, 200),
-};
-
-static struct msm_vidc_codec_data sdm670_codec_data[] =  {
-	CODEC_ENTRY(V4L2_PIX_FMT_H264, MSM_VIDC_ENCODER, 125, 675, 320),
-	CODEC_ENTRY(V4L2_PIX_FMT_HEVC, MSM_VIDC_ENCODER, 125, 675, 320),
-	CODEC_ENTRY(V4L2_PIX_FMT_VP8, MSM_VIDC_ENCODER, 125, 675, 320),
-	CODEC_ENTRY(V4L2_PIX_FMT_TME, MSM_VIDC_ENCODER, 0, 540, 540),
-	CODEC_ENTRY(V4L2_PIX_FMT_MPEG2, MSM_VIDC_DECODER, 50, 200, 200),
-	CODEC_ENTRY(V4L2_PIX_FMT_H264, MSM_VIDC_DECODER, 50, 200, 200),
-	CODEC_ENTRY(V4L2_PIX_FMT_HEVC, MSM_VIDC_DECODER, 50, 200, 200),
-	CODEC_ENTRY(V4L2_PIX_FMT_VP8, MSM_VIDC_DECODER, 50, 200, 200),
-	CODEC_ENTRY(V4L2_PIX_FMT_VP9, MSM_VIDC_DECODER, 50, 200, 200),
 };
 
 /*
@@ -94,301 +65,108 @@ static u32 vpe_csc_custom_limit_coeff[HAL_MAX_LIMIT_COEFFS] = {
 	16, 235, 16, 240, 16, 240
 };
 
-static struct msm_vidc_common_data default_common_data[] = {
-	{
-		.key = "qcom,never-unload-fw",
-		.value = 1,
-	},
-};
-
-static struct msm_vidc_common_data sdm845_common_data[] = {
-	{
-		.key = "qcom,never-unload-fw",
-		.value = 1,
-	},
-	{
-		.key = "qcom,sw-power-collapse",
-		.value = 1,
-	},
-	{
-		.key = "qcom,domain-attr-non-fatal-faults",
-		.value = 1,
-	},
-	{
-		.key = "qcom,domain-attr-cache-pagetables",
-		.value = 1,
-	},
-	{
-		.key = "qcom,max-secure-instances",
-		.value = 5,
-	},
-	{
-		.key = "qcom,max-hw-load",
-		.value = 3110400,	/* 4096x2160@90 */
-	},
-	{
-		.key = "qcom,max-hq-mbs-per-frame",
-		.value = 8160,
-	},
-	{
-		.key = "qcom,max-hq-frames-per-sec",
-		.value = 60,
-	},
-	{
-		.key = "qcom,max-b-frame-size",
-		.value = 8160,
-	},
-	{
-		.key = "qcom,max-b-frames-per-sec",
-		.value = 60,
-	},
-	{
-		.key = "qcom,power-collapse-delay",
-		.value = 1500,
-	},
-	{
-		.key = "qcom,hw-resp-timeout",
-		.value = 1000,
-	},
-	{
-		.key = "qcom,debug-timeout",
-		.value = 0,
-	},
-};
-
-static struct msm_vidc_common_data sdm670_common_data_v0[] = {
-	{
-		.key = "qcom,never-unload-fw",
-		.value = 1,
-	},
-	{
-		.key = "qcom,sw-power-collapse",
-		.value = 1,
-	},
-	{
-		.key = "qcom,domain-attr-non-fatal-faults",
-		.value = 1,
-	},
-	{
-		.key = "qcom,domain-attr-cache-pagetables",
-		.value = 1,
-	},
-	{
-		.key = "qcom,max-secure-instances",
-		.value = 5,
-	},
-	{
-		.key = "qcom,max-hw-load",
-		.value = 2219400,
-	},
-	{
-		.key = "qcom,max-hq-mbs-per-frame",
-		.value = 8160,
-	},
-	{
-		.key = "qcom,max-hq-frames-per-sec",
-		.value = 60,
-	},
-	{
-		.key = "qcom,max-b-frame-size",
-		.value = 8160,
-	},
-	{
-		.key = "qcom,max-b-frames-per-sec",
-		.value = 60,
-	},
-	{
-		.key = "qcom,power-collapse-delay",
-		.value = 1500,
-	},
-	{
-		.key = "qcom,hw-resp-timeout",
-		.value = 1000,
-	},
-};
-
-static struct msm_vidc_common_data sdm670_common_data_v1[] = {
-	{
-		.key = "qcom,never-unload-fw",
-		.value = 1,
-	},
-	{
-		.key = "qcom,sw-power-collapse",
-		.value = 1,
-	},
-	{
-		.key = "qcom,domain-attr-non-fatal-faults",
-		.value = 1,
-	},
-	{
-		.key = "qcom,domain-attr-cache-pagetables",
-		.value = 1,
-	},
-	{
-		.key = "qcom,max-secure-instances",
-		.value = 5,
-	},
-	{
-		.key = "qcom,max-hw-load",
-		.value = 1216800,
-	},
-	{
-		.key = "qcom,max-hq-mbs-per-frame",
-		.value = 8160,
-	},
-	{
-		.key = "qcom,max-hq-frames-per-sec",
-		.value = 60,
-	},
-	{
-		.key = "qcom,max-b-frame-size",
-		.value = 8160,
-	},
-	{
-		.key = "qcom,max-b-frames-per-sec",
-		.value = 60,
-	},
-	{
-		.key = "qcom,power-collapse-delay",
-		.value = 1500,
-	},
-	{
-		.key = "qcom,hw-resp-timeout",
-		.value = 1000,
-	},
-};
-
-static struct msm_vidc_efuse_data sdm670_efuse_data[] = {
-	EFUSE_ENTRY(0x007801A0, 4, 0x00008000, 0x0f, SKU_VERSION),
-};
-
-static struct msm_vidc_platform_data default_data = {
-	.codec_data = default_codec_data,
-	.codec_data_length =  ARRAY_SIZE(default_codec_data),
-	.common_data = default_common_data,
-	.common_data_length =  ARRAY_SIZE(default_common_data),
-	.csc_data.vpe_csc_custom_bias_coeff = vpe_csc_custom_bias_coeff,
-	.csc_data.vpe_csc_custom_matrix_coeff = vpe_csc_custom_matrix_coeff,
-	.csc_data.vpe_csc_custom_limit_coeff = vpe_csc_custom_limit_coeff,
-	.efuse_data = NULL,
-	.efuse_data_length = 0,
-	.sku_version = 0,
-};
-
 static struct msm_vidc_platform_data sdm845_data = {
 	.codec_data = sdm845_codec_data,
 	.codec_data_length =  ARRAY_SIZE(sdm845_codec_data),
-	.common_data = sdm845_common_data,
-	.common_data_length =  ARRAY_SIZE(sdm845_common_data),
 	.csc_data.vpe_csc_custom_bias_coeff = vpe_csc_custom_bias_coeff,
 	.csc_data.vpe_csc_custom_matrix_coeff = vpe_csc_custom_matrix_coeff,
 	.csc_data.vpe_csc_custom_limit_coeff = vpe_csc_custom_limit_coeff,
-	.efuse_data = NULL,
-	.efuse_data_length = 0,
-	.sku_version = 0,
 };
 
-static struct msm_vidc_platform_data sdm670_data = {
-	.codec_data = sdm670_codec_data,
-	.codec_data_length =  ARRAY_SIZE(sdm670_codec_data),
-	.common_data = sdm670_common_data_v0,
-	.common_data_length =  ARRAY_SIZE(sdm670_common_data_v0),
-	.csc_data.vpe_csc_custom_bias_coeff = vpe_csc_custom_bias_coeff,
-	.csc_data.vpe_csc_custom_matrix_coeff = vpe_csc_custom_matrix_coeff,
-	.csc_data.vpe_csc_custom_limit_coeff = vpe_csc_custom_limit_coeff,
-	.efuse_data = sdm670_efuse_data,
-	.efuse_data_length = ARRAY_SIZE(sdm670_efuse_data),
-	.sku_version = 0,
+/*
+ * The names are those of the upstream device tree. The order matters, it's
+ * the one they are turned on in.
+ */
+static const struct regulator_info sdm845_regulators[] = {
+	{ .name = "venus" },
+	{ .name = "vcodec0", .has_hw_power_collapse = true },
+	{ .name = "vcodec1", .has_hw_power_collapse = true },
 };
 
-static const struct of_device_id msm_vidc_dt_match[] = {
-	{
-		.compatible = "qcom,sdm845-vidc",
-		.data = &sdm845_data,
-	},
-	{
-		.compatible = "qcom,sdm670-vidc",
-		.data = &sdm670_data,
-	},
-	{},
+static const struct clock_info sdm845_clocks[] = {
+	{ .name = "core", .has_scaling = true },
+	{ .name = "iface" },
+	{ .name = "bus" },
+	{ .name = "vcodec0_core", .has_scaling = true },
+	{ .name = "vcodec0_bus" },
+	{ .name = "vcodec1_core", .has_scaling = true },
+	{ .name = "vcodec1_bus" },
 };
 
-MODULE_DEVICE_TABLE(of, msm_vidc_dt_match);
+static const struct bus_info sdm845_buses[] = {
+	{ .name = "cpu-cfg", .range = { 1000, 1000 }, .is_prfm_gov_used = true },
+	{ .name = "video-mem", .range = { 1000, 3388000 } },
+};
 
-static int msm_vidc_read_efuse(
-		struct msm_vidc_platform_data *data, struct device *dev)
+/* Highest first. These have to match the operating points in the device tree */
+static struct allowed_clock_rates_table sdm845_clock_rates[] = {
+	{ 533000000 }, { 444000000 }, { 404000000 },
+	{ 330000000 }, { 200000000 }, { 100000000 },
+};
+
+int read_platform_resources(struct msm_vidc_core *core,
+		struct platform_device *pdev)
 {
-	void __iomem *base;
-	uint32_t i;
-	struct msm_vidc_efuse_data *efuse_data = data->efuse_data;
-	uint32_t efuse_data_count = data->efuse_data_length;
+	struct msm_vidc_platform_resources *res = &core->resources;
+	struct resource *mem;
+	int rc, irq;
 
-	for (i = 0; i < efuse_data_count; i++) {
+	core->platform_data = &sdm845_data;
+	core->hfi_type = VIDC_HFI_VENUS;
+	res->pdev = pdev;
 
-		switch ((efuse_data[i]).purpose) {
+	res->register_virt = devm_platform_get_and_ioremap_resource(pdev, 0,
+			&mem);
+	if (IS_ERR(res->register_virt))
+		return PTR_ERR(res->register_virt);
+	res->register_base = mem->start;
+	res->register_size = resource_size(mem);
 
-		case SKU_VERSION:
-			base = devm_ioremap(dev, (efuse_data[i]).start_address,
-					(efuse_data[i]).size);
-			if (!base) {
-				dprintk(VIDC_ERR,
-					"failed efuse ioremap: res->start %#x, size %d\n",
-					(efuse_data[i]).start_address,
-					(efuse_data[i]).size);
-					return -EINVAL;
-			} else {
-				u32 efuse = 0;
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0)
+		return irq;
+	res->irq = irq;
 
-				efuse = readl_relaxed(base);
-				data->sku_version =
-					(efuse & (efuse_data[i]).mask) >>
-					(efuse_data[i]).shift;
-				dprintk(VIDC_DBG,
-					"efuse 0x%x, platform version 0x%x\n",
-					efuse, data->sku_version);
+	rc = of_property_read_string(pdev->dev.of_node, "firmware-name",
+			&res->fw_name);
+	if (rc)
+		return rc;
 
-				devm_iounmap(dev, base);
-			}
-			break;
+	res->codec_data = sdm845_data.codec_data;
+	res->codec_data_count = sdm845_data.codec_data_length;
+	res->csc_coeff_data = &sdm845_data.csc_data;
+	res->allowed_clks_tbl = sdm845_clock_rates;
+	res->allowed_clks_tbl_size = ARRAY_SIZE(sdm845_clock_rates);
 
-		default:
-			break;
-		}
-	}
-	return 0;
-}
+	res->max_load = 3110400;	/* 4096x2160@90 */
+	res->max_hq_mbs_per_frame = 8160;
+	res->max_hq_fps = 60;
+	res->sw_power_collapsible = true;
+	res->never_unload_fw = true;
+	res->msm_vidc_pwr_collapse_delay = 1500;
+	res->msm_vidc_hw_rsp_timeout = 1000;
+	/* Rules out every CPU idle state but WFI, like the camera driver */
+	res->pm_qos_latency_us = 100;
 
-void *vidc_get_drv_data(struct device *dev)
-{
-	struct msm_vidc_platform_data *driver_data = NULL;
-	const struct of_device_id *match;
-	int rc = 0;
+	res->regulator_set.regulator_tbl = devm_kmemdup(&pdev->dev,
+			sdm845_regulators, sizeof(sdm845_regulators), GFP_KERNEL);
+	res->clock_set.clock_tbl = devm_kmemdup(&pdev->dev,
+			sdm845_clocks, sizeof(sdm845_clocks), GFP_KERNEL);
+	res->bus_set.bus_tbl = devm_kmemdup(&pdev->dev,
+			sdm845_buses, sizeof(sdm845_buses), GFP_KERNEL);
+	if (!res->regulator_set.regulator_tbl || !res->clock_set.clock_tbl ||
+			!res->bus_set.bus_tbl)
+		return -ENOMEM;
+	res->regulator_set.count = ARRAY_SIZE(sdm845_regulators);
+	res->clock_set.count = ARRAY_SIZE(sdm845_clocks);
+	res->bus_set.count = ARRAY_SIZE(sdm845_buses);
 
-	if (!IS_ENABLED(CONFIG_OF) || !dev->of_node) {
-		driver_data = &default_data;
-		goto exit;
-	}
+	/* The addresses the video core can use for non-secure buffers */
+	rc = dma_set_mask_and_coherent(&pdev->dev, VIDC_IOVA_END - 1);
+	if (rc)
+		return rc;
+	/* The firmware gets one address per buffer, so map each in one piece */
+	dma_set_max_seg_size(&pdev->dev, UINT_MAX);
 
-	match = of_match_node(msm_vidc_dt_match, dev->of_node);
-
-	if (match)
-		driver_data = (struct msm_vidc_platform_data *)match->data;
-
-	if (!of_find_property(dev->of_node, "sku-index", NULL) ||
-			!driver_data) {
-		goto exit;
-	} else if (!strcmp(match->compatible, "qcom,sdm670-vidc")) {
-		rc = msm_vidc_read_efuse(driver_data, dev);
-		if (rc)
-			goto exit;
-
-		if (driver_data->sku_version == SKU_VERSION_1) {
-			driver_data->common_data = sdm670_common_data_v1;
-			driver_data->common_data_length =
-					ARRAY_SIZE(sdm670_common_data_v1);
-		}
-	}
-
-exit:
-	return driver_data;
+	return venus_hfi_get_resources(res);
 }

@@ -12,7 +12,7 @@
  */
 
 #include <linux/slab.h>
-#include <soc/qcom/scm.h>
+#include "msm_vdec.h"
 #include "msm_vidc_internal.h"
 #include "msm_vidc_common.h"
 #include "vidc_hfi_api.h"
@@ -438,12 +438,6 @@ static struct msm_vidc_ctrl msm_vdec_ctrls[] = {
 
 #define NUM_CTRLS ARRAY_SIZE(msm_vdec_ctrls)
 
-static u32 get_frame_size_compressed_full_yuv(int plane,
-					u32 max_mbs_per_frame, u32 size_per_mb)
-{
-	return (max_mbs_per_frame * size_per_mb * 3 / 2);
-}
-
 static u32 get_frame_size_compressed(int plane,
 					u32 max_mbs_per_frame, u32 size_per_mb)
 {
@@ -511,14 +505,6 @@ struct msm_vidc_format vdec_formats[] = {
 		.type = CAPTURE_PORT,
 	},
 	{
-		.name = "Mpeg2",
-		.description = "Mpeg2 compressed format",
-		.fourcc = V4L2_PIX_FMT_MPEG2,
-		.get_frame_size = get_frame_size_compressed,
-		.type = OUTPUT_PORT,
-		.defer_outputs = false,
-	},
-	{
 		.name = "H264",
 		.description = "H264 compressed format",
 		.fourcc = V4L2_PIX_FMT_H264,
@@ -533,22 +519,6 @@ struct msm_vidc_format vdec_formats[] = {
 		.get_frame_size = get_frame_size_compressed,
 		.type = OUTPUT_PORT,
 		.defer_outputs = false,
-	},
-	{
-		.name = "VP8",
-		.description = "VP8 compressed format",
-		.fourcc = V4L2_PIX_FMT_VP8,
-		.get_frame_size = get_frame_size_compressed_full_yuv,
-		.type = OUTPUT_PORT,
-		.defer_outputs = false,
-	},
-	{
-		.name = "VP9",
-		.description = "VP9 compressed format",
-		.fourcc = V4L2_PIX_FMT_VP9,
-		.get_frame_size = get_frame_size_compressed_full_yuv,
-		.type = OUTPUT_PORT,
-		.defer_outputs = true,
 	},
 };
 
@@ -745,7 +715,7 @@ int msm_vdec_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
 
 	memset(f->reserved, 0, sizeof(f->reserved));
 	if (fmt) {
-		strlcpy(f->description, fmt->description,
+		strscpy(f->description, fmt->description,
 				sizeof(f->description));
 		f->pixelformat = fmt->fourcc;
 	} else {
@@ -982,12 +952,8 @@ int msm_vdec_s_ctrl(struct msm_vidc_inst *inst, struct v4l2_ctrl *ctrl)
 
 		break;
 	case V4L2_CID_MPEG_VIDC_VIDEO_SECURE:
-		property_id = HAL_PARAM_SECURE;
-		inst->flags |= VIDC_SECURE;
-		property_val = !!(inst->flags & VIDC_SECURE);
-		pdata = &property_val;
-		dprintk(VIDC_DBG, "Setting secure mode to: %d\n",
-				!!(inst->flags & VIDC_SECURE));
+		dprintk(VIDC_ERR, "Secure sessions are not supported\n");
+		rc = -EINVAL;
 		break;
 	case V4L2_CID_MPEG_VIDC_VIDEO_EXTRADATA:
 		property_id = HAL_PARAM_INDEX_EXTRADATA;
@@ -1253,7 +1219,8 @@ int msm_vdec_s_ext_ctrl(struct msm_vidc_inst *inst,
 
 	hdev = inst->core->device;
 
-	v4l2_try_ext_ctrls(&inst->ctrl_handler, ctrl);
+	v4l2_try_ext_ctrls(&inst->ctrl_handler,
+			&inst->core->vdev[inst->session_type].vdev, NULL, ctrl);
 
 	ext_control = ctrl->controls;
 
@@ -1330,7 +1297,7 @@ int msm_vdec_s_ext_ctrl(struct msm_vidc_inst *inst,
 		case V4L2_CID_MPEG_VIDC_VIDEO_CONCEAL_COLOR_8BIT:
 			conceal_color.conceal_color_8bit = ext_control[i].value;
 			i++;
-			switch (ext_control[i].id) {
+			switch (i < ctrl->count ? ext_control[i].id : 0) {
 			case V4L2_CID_MPEG_VIDC_VIDEO_CONCEAL_COLOR_10BIT:
 				conceal_color.conceal_color_10bit =
 					ext_control[i].value;

@@ -16,9 +16,9 @@
 
 #include <linux/poll.h>
 #include <linux/videodev2.h>
+#include <linux/msm_vidc_v4l2.h>
 #include <linux/types.h>
-#include <linux/msm_ion.h>
-#include <uapi/media/msm_vidc.h>
+#include <media/msm_vidc.h>
 
 #define HAL_BUFFER_MAX 0xd
 
@@ -69,15 +69,11 @@ struct msm_smem {
 	u32 device_addr;
 	unsigned int offset;
 	unsigned int size;
-	unsigned long flags;
+	unsigned long attrs;
 	enum hal_buffer buffer_type;
-	struct dma_mapping_info mapping_info;
-	int mem_type;
-	void *smem_priv;
 };
 
 enum smem_cache_ops {
-	SMEM_CACHE_CLEAN,
 	SMEM_CACHE_INVALIDATE,
 	SMEM_CACHE_CLEAN_INVALIDATE,
 };
@@ -99,8 +95,8 @@ union msm_v4l2_cmd {
 	struct v4l2_encoder_cmd enc;
 };
 
-void *msm_vidc_open(int core_id, int session_type);
-int msm_vidc_close(void *instance);
+void *msm_vidc_open(int core_id, int session_type, struct file *filp);
+int msm_vidc_close(void *instance, struct file *filp);
 int msm_vidc_suspend(int core_id);
 int msm_vidc_querycap(void *instance, struct v4l2_capability *cap);
 int msm_vidc_enum_fmt(void *instance, struct v4l2_fmtdesc *f);
@@ -121,13 +117,11 @@ int msm_vidc_streamon(void *instance, enum v4l2_buf_type i);
 int msm_vidc_query_ctrl(void *instance, struct v4l2_queryctrl *ctrl);
 int msm_vidc_streamoff(void *instance, enum v4l2_buf_type i);
 int msm_vidc_comm_cmd(void *instance, union msm_v4l2_cmd *cmd);
-int msm_vidc_poll(void *instance, struct file *filp,
+__poll_t msm_vidc_poll(void *instance, struct file *filp,
 		struct poll_table_struct *pt);
 int msm_vidc_subscribe_event(void *instance,
 		const struct v4l2_event_subscription *sub);
 int msm_vidc_unsubscribe_event(void *instance,
 		const struct v4l2_event_subscription *sub);
-int msm_vidc_dqevent(void *instance, struct v4l2_event *event);
-int msm_vidc_g_crop(void *instance, struct v4l2_crop *a);
 int msm_vidc_enum_framesizes(void *instance, struct v4l2_frmsizeenum *fsize);
 #endif

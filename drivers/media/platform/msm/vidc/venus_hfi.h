@@ -46,6 +46,7 @@
 #define VIDC_IFACEQ_DFLT_QHDR				0x01010000
 
 #define VIDC_MAX_NAME_LENGTH 64
+#define VIDC_MAX_REGULATORS 3
 #define VIDC_MAX_PC_SKIP_COUNT 10
 #define VIDC_MAX_SUBCACHES 4
 #define VIDC_MAX_SUBCACHE_SIZE 52
@@ -106,7 +107,8 @@ struct hfi_mem_map {
 #define QUEUE_SIZE (VIDC_IFACEQ_TABLE_SIZE + \
 	(VIDC_IFACEQ_QUEUE_SIZE * VIDC_IFACEQ_NUMQ))
 
-#define ALIGNED_QDSS_SIZE ALIGN(QDSS_SIZE, SZ_4K)
+/* Nothing uses this space any more, but it is part of the queues' layout */
+#define ALIGNED_QDSS_SIZE SZ_4K
 #define ALIGNED_SFR_SIZE ALIGN(SFR_SIZE, SZ_4K)
 #define ALIGNED_QUEUE_SIZE ALIGN(QUEUE_SIZE, SZ_4K)
 #define SHARED_QSIZE ALIGN(ALIGNED_SFR_SIZE + ALIGNED_QUEUE_SIZE + \
@@ -209,13 +211,8 @@ struct vidc_iface_q_info {
 /* Internal data used in vidc_hal not exposed to msm_vidc*/
 struct hal_data {
 	u32 irq;
-	phys_addr_t firmware_base;
 	u8 __iomem *register_base;
 	u32 register_size;
-};
-
-struct venus_resources {
-	struct msm_vidc_fw fw;
 };
 
 enum venus_hfi_state {
@@ -229,6 +226,7 @@ struct venus_hfi_device {
 	u32 intr_status;
 	u32 device_id;
 	u32 clk_freq;
+	unsigned long clk_rate;	/* what the clocks are set to, 0 if unknown */
 	u32 last_packet_type;
 	unsigned long clk_bitrate;
 	unsigned long scaled_rate;
@@ -237,7 +235,6 @@ struct venus_hfi_device {
 	struct mutex lock;
 	msm_vidc_callback callback;
 	struct vidc_mem_addr iface_q_table;
-	struct vidc_mem_addr qdss;
 	struct vidc_mem_addr sfr;
 	struct vidc_mem_addr mem_addr;
 	struct vidc_iface_q_info iface_queues[VIDC_IFACEQ_NUMQ];
@@ -247,17 +244,23 @@ struct venus_hfi_device {
 	struct workqueue_struct *venus_pm_workq;
 	int spur_count;
 	int reg_count;
-	struct venus_resources resources;
+	bool fw_loaded;
 	struct msm_vidc_platform_resources *res;
 	enum venus_hfi_state state;
 	struct hfi_packetization_ops *pkt_ops;
 	enum hfi_packetization_type packetization_type;
 	struct msm_vidc_cb_info *response_pkt;
 	u8 *raw_packet;
-	struct pm_qos_request qos;
 	unsigned int skip_pc_count;
 	struct msm_vidc_capability *sys_init_capabilities;
+	struct pm_qos_request qos;
 };
+
+int vidc_firmware_load(struct msm_vidc_platform_resources *res);
+void vidc_firmware_unload(void);
+bool vidc_firmware_available(void);
+int vidc_firmware_protect_memory(void);
+int vidc_firmware_set_state(bool resume);
 
 void venus_hfi_delete_device(void *device);
 
