@@ -233,6 +233,7 @@ int cam_context_dump_pf_info(struct cam_context *ctx, unsigned long iova,
 		return -EINVAL;
 	}
 
+	mutex_lock(&ctx->ctx_mutex);
 	if (ctx->state_machine[ctx->state].pagefault_ops) {
 		rc = ctx->state_machine[ctx->state].pagefault_ops(ctx, iova,
 			buf_info);
@@ -240,6 +241,7 @@ int cam_context_dump_pf_info(struct cam_context *ctx, unsigned long iova,
 		CAM_WARN(CAM_CORE, "No dump ctx in dev %d, state %d",
 			ctx->dev_hdl, ctx->state);
 	}
+	mutex_unlock(&ctx->ctx_mutex);
 
 	return rc;
 }
@@ -454,7 +456,7 @@ int cam_context_init(struct cam_context *ctx,
 	mutex_init(&ctx->sync_mutex);
 	spin_lock_init(&ctx->lock);
 
-	strlcpy(ctx->dev_name, dev_name, CAM_CTX_DEV_NAME_MAX_LENGTH);
+	strscpy(ctx->dev_name, dev_name, CAM_CTX_DEV_NAME_MAX_LENGTH);
 	ctx->dev_id = dev_id;
 	ctx->ctx_id = ctx_id;
 	ctx->ctx_crm_intf = NULL;
@@ -502,8 +504,8 @@ void cam_context_putref(struct cam_context *ctx)
 {
 	kref_put(&ctx->refcount, cam_node_put_ctxt_to_free_list);
 	CAM_DBG(CAM_CORE,
-		"ctx device hdl %ld, ref count %d, dev_name %s",
-		ctx->dev_hdl, atomic_read(&(ctx->refcount.refcount)),
+		"ctx device hdl %d, ref count %d, dev_name %s",
+		ctx->dev_hdl, kref_read(&ctx->refcount),
 		ctx->dev_name);
 }
 
@@ -514,7 +516,7 @@ void cam_context_getref(struct cam_context *ctx)
 		WARN(1, "cam_context_getref fail\n");
 	}
 	CAM_DBG(CAM_CORE,
-		"ctx device hdl %ld, ref count %d, dev_name %s",
-		ctx->dev_hdl, atomic_read(&(ctx->refcount.refcount)),
+		"ctx device hdl %d, ref count %d, dev_name %s",
+		ctx->dev_hdl, kref_read(&ctx->refcount),
 		ctx->dev_name);
 }

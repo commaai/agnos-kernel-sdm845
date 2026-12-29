@@ -11,6 +11,14 @@
  */
 
 #include <linux/kernel.h>
+/*
+ * Pull pinctrl + gpio consumer APIs explicitly — <linux/gpio.h> no
+ * longer drags in the pinctrl consumer header, and this file uses both the
+ * single-integer GPIO API and devm_pinctrl_get/pinctrl_lookup_state/etc.
+ */
+#include <linux/gpio.h>
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include "cam_sensor_util.h"
 #include <cam_mem_mgr.h>
 #include "cam_res_mgr_api.h"
@@ -21,9 +29,12 @@
 #define VALIDATE_VOLTAGE(min, max, config_val) ((config_val) && \
 	(config_val >= min) && (config_val <= max))
 
-///ALTEK_TAG_HwMiniISP>>>
-uint8_t g_SensorPowerState = 0;
-///ALTEK_TAG_HwMiniISP<<<
+static bool cam_sensor_gpio_is_mclk(const struct cam_gpio *gpio)
+{
+	return gpio->label &&
+		!strncmp(gpio->label, "CAMIF_MCLK", strlen("CAMIF_MCLK"));
+}
+
 static struct i2c_settings_list*
 	cam_sensor_get_i2c_ptr(struct i2c_settings_array *i2c_reg_settings,
 		uint32_t size)
@@ -74,7 +85,7 @@ int32_t delete_request(struct i2c_settings_array *i2c_array)
 	return rc;
 }
 
-int32_t cam_sensor_handle_delay(
+static int32_t cam_sensor_handle_delay(
 	uint32_t **cmd_buf,
 	uint16_t generic_op_code,
 	struct i2c_settings_array *i2c_reg_settings,
@@ -114,7 +125,7 @@ int32_t cam_sensor_handle_delay(
 	return rc;
 }
 
-int32_t cam_sensor_handle_poll(
+static int32_t cam_sensor_handle_poll(
 	uint32_t **cmd_buf,
 	struct i2c_settings_array *i2c_reg_settings,
 	uint32_t *byte_cnt, int32_t *offset,
@@ -154,7 +165,7 @@ int32_t cam_sensor_handle_poll(
 	return rc;
 }
 
-int32_t cam_sensor_handle_random_write(
+static int32_t cam_sensor_handle_random_write(
 	struct cam_cmd_i2c_random_wr *cam_cmd_i2c_random_wr,
 	struct i2c_settings_array *i2c_reg_settings,
 	uint16_t *cmd_length_in_bytes, int32_t *offset,
@@ -261,13 +272,6 @@ static int cam_sensor_handle_slave_info(
 	case CCI_MASTER:
 		io_master->cci_client->sid = (i2c_info->slave_addr >> 1);
 		io_master->cci_client->i2c_freq_mode = i2c_info->i2c_freq_mode;
-		break;
-
-	case I2C_MASTER:
-		io_master->client->addr = i2c_info->slave_addr;
-		break;
-
-	case SPI_MASTER:
 		break;
 
 	default:
@@ -770,7 +774,7 @@ int cam_sensor_util_request_gpio_table(
 	uint8_t size = 0;
 	struct cam_soc_gpio_data *gpio_conf =
 			soc_info->gpio_data;
-	struct gpio *gpio_tbl = NULL;
+	struct cam_gpio *gpio_tbl = NULL;
 
 	if (!gpio_conf) {
 		CAM_INFO(CAM_SENSOR, "No GPIO data");
@@ -798,6 +802,16 @@ int cam_sensor_util_request_gpio_table(
 
 	if (gpio_en) {
 		for (i = 0; i < size; i++) {
+			/*
+			 * The MCLK pin is driven by the cam_mclk pinmux
+			 * function (clock output), selected via the CCI
+			 * parent's pinctrl state before this call. Do NOT
+			 * gpio_request() it — that claims the pad as a plain
+			 * GPIO and the cam_mclk mux fails to apply, so no clock
+			 * reaches the sensor and the CCI chip-id read NACKs.
+			 */
+			if (cam_sensor_gpio_is_mclk(&gpio_tbl[i]))
+				continue;
 			rc = cam_res_mgr_gpio_request(soc_info->dev,
 					gpio_tbl[i].gpio,
 					gpio_tbl[i].flags, gpio_tbl[i].label);
@@ -809,10 +823,21 @@ int cam_sensor_util_request_gpio_table(
 				 */
 				CAM_ERR(CAM_SENSOR, "gpio %d:%s request fails",
 					gpio_tbl[i].gpio, gpio_tbl[i].label);
+				while (i--) {
+					if (cam_sensor_gpio_is_mclk(&gpio_tbl[i]))
+						continue;
+					cam_res_mgr_gpio_free_arry(soc_info->dev,
+						&gpio_tbl[i], 1);
+				}
+				return rc;
 			}
 		}
 	} else {
-		cam_res_mgr_gpio_free_arry(soc_info->dev, gpio_tbl, size);
+		for (i = 0; i < size; i++) {
+			if (cam_sensor_gpio_is_mclk(&gpio_tbl[i]))
+				continue;
+			cam_res_mgr_gpio_free_arry(soc_info->dev, &gpio_tbl[i], 1);
+		}
 	}
 
 	return rc;
@@ -1424,7 +1449,7 @@ int cam_sensor_bob_pwm_mode_switch(struct cam_hw_soc_info *soc_info,
 	return rc;
 }
 
-int msm_cam_sensor_handle_reg_gpio(int seq_type,
+static int msm_cam_sensor_handle_reg_gpio(int seq_type,
 	struct msm_camera_gpio_num_info *gpio_num_info, int val)
 {
 	int gpio_offset = -1;
@@ -1504,8 +1529,9 @@ static int cam_config_mclk_reg(struct cam_sensor_power_ctrl_t *ctrl,
 int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 		struct cam_hw_soc_info *soc_info)
 {
-	int rc = 0, index = 0, no_gpio = 0, ret = 0, num_vreg, j = 0, i = 0;
+	int rc = 0, index = 0, ret = 0, num_vreg, j = 0, i = 0;
 	int32_t vreg_idx = -1;
+	bool gpio_requested = false;
 	struct cam_sensor_power_setting *power_setting = NULL;
 	struct msm_camera_gpio_num_info *gpio_num_info = NULL;
 
@@ -1526,25 +1552,27 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 	if (soc_info->use_shared_clk)
 		cam_res_mgr_shared_clk_config(true);
 
-	ret = msm_camera_pinctrl_init(&(ctrl->pinctrl_info), ctrl->dev);
-	if (ret < 0) {
-		/* Some sensor subdev no pinctrl. */
-		CAM_DBG(CAM_SENSOR, "Initialization of pinctrl failed");
-		ctrl->cam_pinctrl_status = 0;
+	if (ctrl->dev && ctrl->dev->of_node &&
+		of_property_present(ctrl->dev->of_node, "pinctrl-names")) {
+		ret = msm_camera_pinctrl_init(&(ctrl->pinctrl_info), ctrl->dev);
+		if (ret < 0) {
+			CAM_DBG(CAM_SENSOR, "Initialization of pinctrl failed");
+			ctrl->cam_pinctrl_status = 0;
+		} else {
+			ctrl->cam_pinctrl_status = 1;
+		}
 	} else {
-		ctrl->cam_pinctrl_status = 1;
+		ctrl->cam_pinctrl_status = 0;
 	}
 
-	if (cam_res_mgr_shared_pinctrl_init()) {
-		CAM_ERR(CAM_SENSOR,
-			"Failed to init shared pinctrl");
-		return -EINVAL;
-	}
-
-	rc = cam_sensor_util_request_gpio_table(soc_info, 1);
-	if (rc < 0)
-		no_gpio = rc;
-
+	/*
+	 * Select the sensor pinctrl (mclk -> cam_mclk function, etc.) BEFORE
+	 * requesting the GPIO table. The mclk pin is a clock output muxed via
+	 * pinctrl; if request_gpio_table() gpio_request()s it first it claims
+	 * the pin as a plain GPIO and the cam_mclk mux silently fails to apply
+	 * (no 24 MHz to the sensor -> CCI NACK). request_gpio_table() now skips
+	 * the mclk entry (label CAMIF_MCLK*), so the two no longer fight.
+	 */
 	if (ctrl->cam_pinctrl_status) {
 		ret = pinctrl_select_state(
 			ctrl->pinctrl_info.pinctrl,
@@ -1553,10 +1581,18 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 			CAM_ERR(CAM_SENSOR, "cannot set pin to active state");
 	}
 
+	rc = cam_sensor_util_request_gpio_table(soc_info, 1);
+	if (rc < 0)
+		goto power_up_failed;
+	gpio_requested = true;
+	rc = cam_res_mgr_shared_pinctrl_init();
+	if (rc) {
+		CAM_ERR(CAM_SENSOR, "Failed to init shared pinctrl");
+		goto power_up_failed;
+	}
 	ret = cam_res_mgr_shared_pinctrl_select_state(true);
 	if (ret)
-		CAM_ERR(CAM_SENSOR,
-			"Cannot set shared pin to active state");
+		CAM_ERR(CAM_SENSOR, "Cannot set shared pin to active state");
 
 	CAM_DBG(CAM_SENSOR, "power setting size: %d", ctrl->power_setting_size);
 
@@ -1641,19 +1677,6 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 		case SENSOR_STANDBY:
 		case SENSOR_CUSTOM_GPIO1:
 		case SENSOR_CUSTOM_GPIO2:
-			///ALTEK_TAG_HwMiniISP>>>
-			/*if altek sensor power up, then g_SensorPowerState++*/
-			if(power_setting->seq_type == SENSOR_CUSTOM_GPIO2) {
-				g_SensorPowerState++;
-				CAM_INFO(CAM_SENSOR, "Sensor power up g_SensorPowerState = %d", g_SensorPowerState);
-			}
-			///ALTEK_TAG_HwMiniISP<<<
-
-
-			if (no_gpio) {
-				CAM_ERR(CAM_SENSOR, "request gpio failed");
-				return no_gpio;
-			}
 			if (!gpio_num_info) {
 				CAM_ERR(CAM_SENSOR, "Invalid gpio_num_info");
 				goto power_up_failed;
@@ -1851,8 +1874,10 @@ power_up_failed:
 			ctrl->pinctrl_info.gpio_state_suspend);
 		if (ret)
 			CAM_ERR(CAM_SENSOR, "cannot set pin to suspend state");
-		cam_res_mgr_shared_pinctrl_select_state(false);
 		devm_pinctrl_put(ctrl->pinctrl_info.pinctrl);
+	}
+	if (gpio_requested) {
+		cam_res_mgr_shared_pinctrl_select_state(false);
 		cam_res_mgr_shared_pinctrl_put();
 	}
 
@@ -1861,7 +1886,8 @@ power_up_failed:
 
 	ctrl->cam_pinctrl_status = 0;
 
-	cam_sensor_util_request_gpio_table(soc_info, 0);
+	if (gpio_requested)
+		cam_sensor_util_request_gpio_table(soc_info, 0);
 
 	return rc;
 }
@@ -1944,10 +1970,7 @@ int cam_sensor_util_power_down(struct cam_sensor_power_ctrl_t *ctrl,
 		case SENSOR_RESET:
 		case SENSOR_STANDBY:
 		case SENSOR_CUSTOM_GPIO1:
-                ///ALTEK_TAG_HwMiniISP>>>
-		//case SENSOR_CUSTOM_GPIO2:
-		///ALTEK_TAG_HwMiniISP<<<
-
+		case SENSOR_CUSTOM_GPIO2:
 			if (!gpio_num_info->valid[pd->seq_type])
 				continue;
 
@@ -1957,22 +1980,6 @@ int cam_sensor_util_power_down(struct cam_sensor_power_ctrl_t *ctrl,
 				(int) pd->config_val);
 
 			break;
-		///ALTEK_TAG_HwMiniISP>>>
-                /*if all sensor power down, then pull AL6100 power low*/
-		case SENSOR_CUSTOM_GPIO2:
-			if(g_SensorPowerState)
-				g_SensorPowerState--;
-			if(g_SensorPowerState == 0){
-				if (!gpio_num_info->valid[pd->seq_type])
-					continue;
-				cam_res_mgr_gpio_set_value(
-					gpio_num_info->gpio_num
-					[pd->seq_type],
-					(int) pd->config_val);
-			}
-			CAM_INFO(CAM_SENSOR,"Sensor power down g_SensorPowerState = %d", g_SensorPowerState);
-			break;
-		///ALTEK_TAG_HwMiniISP<<<
 		case SENSOR_VANA:
 		case SENSOR_VDIG:
 		case SENSOR_VIO:
@@ -2066,4 +2073,3 @@ int cam_sensor_util_power_down(struct cam_sensor_power_ctrl_t *ctrl,
 
 	return 0;
 }
-

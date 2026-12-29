@@ -11,7 +11,6 @@
  */
 
 #include <linux/of.h>
-#include <linux/of_gpio.h>
 #include <cam_sensor_cmn_header.h>
 #include <cam_sensor_util.h>
 #include <cam_sensor_io.h>
@@ -19,7 +18,7 @@
 #include "cam_sensor_soc.h"
 #include "cam_soc_util.h"
 
-int32_t cam_sensor_get_sub_module_index(struct device_node *of_node,
+static int32_t cam_sensor_get_sub_module_index(struct device_node *of_node,
 	struct cam_sensor_board_info *s_info)
 {
 	int rc = 0, i = 0;
@@ -207,7 +206,7 @@ FREE_SENSOR_DATA:
 	return rc;
 }
 
-int32_t msm_sensor_init_default_params(struct cam_sensor_ctrl_t *s_ctrl)
+static int32_t msm_sensor_init_default_params(struct cam_sensor_ctrl_t *s_ctrl)
 {
 	/* Validate input parameters */
 	if (!s_ctrl) {
@@ -225,9 +224,6 @@ int32_t msm_sensor_init_default_params(struct cam_sensor_ctrl_t *s_ctrl)
 		if (!(s_ctrl->io_master_info.cci_client))
 			return -ENOMEM;
 
-	} else if (s_ctrl->io_master_info.master_type == I2C_MASTER) {
-		if (!(s_ctrl->io_master_info.client))
-			return -EINVAL;
 	} else {
 		CAM_ERR(CAM_SENSOR,
 			"Invalid master / Master type Not supported");

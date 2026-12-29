@@ -14,7 +14,6 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/module.h>
-#include <linux/ion.h>
 #include <linux/iommu.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
@@ -24,6 +23,7 @@
 #include "cam_isp_log.h"
 #include "cam_hw_mgr_intf.h"
 #include "cam_isp_hw_mgr_intf.h"
+#include "cam_ife_hw_mgr.h"
 #include "cam_node.h"
 #include "cam_debug_util.h"
 #include "cam_smmu_api.h"
@@ -99,7 +99,7 @@ static const struct v4l2_subdev_internal_ops cam_isp_subdev_internal_ops = {
 	.open = cam_isp_subdev_open,
 };
 
-static int cam_isp_dev_remove(struct platform_device *pdev)
+static void cam_isp_dev_remove(struct platform_device *pdev)
 {
 	int rc = 0;
 	int i;
@@ -112,12 +112,12 @@ static int cam_isp_dev_remove(struct platform_device *pdev)
 				 i);
 	}
 
+	cam_ife_hw_mgr_deinit(g_isp_dev.sd.token);
 	rc = cam_subdev_remove(&g_isp_dev.sd);
 	if (rc)
 		CAM_ERR(CAM_ISP, "Unregister failed");
 
 	memset(&g_isp_dev, 0, sizeof(g_isp_dev));
-	return 0;
 }
 
 static int cam_isp_dev_probe(struct platform_device *pdev)
@@ -173,7 +173,13 @@ static int cam_isp_dev_probe(struct platform_device *pdev)
 
 	return 0;
 unregister:
-	rc = cam_subdev_remove(&g_isp_dev.sd);
+	/*
+	 * Preserve the original error (e.g. -EPROBE_DEFER from the IFE
+	 * HW manager when VFE/CSID aren't up yet). The legacy code overwrote rc
+	 * with cam_subdev_remove()'s return (0), so the platform core saw success
+	 * and never retried — leaving cam-isp bound but with no working subdev.
+	 */
+	cam_subdev_remove(&g_isp_dev.sd);
 err:
 	return rc;
 }
@@ -190,17 +196,15 @@ static struct platform_driver isp_driver = {
 	},
 };
 
-static int __init cam_isp_dev_init_module(void)
+int cam_isp_dev_init_module(void)
 {
 	return platform_driver_register(&isp_driver);
 }
 
-static void __exit cam_isp_dev_exit_module(void)
+void cam_isp_dev_exit_module(void)
 {
 	platform_driver_unregister(&isp_driver);
 }
 
-module_init(cam_isp_dev_init_module);
-module_exit(cam_isp_dev_exit_module);
 MODULE_DESCRIPTION("MSM ISP driver");
 MODULE_LICENSE("GPL v2");

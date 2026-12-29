@@ -18,7 +18,6 @@
 #include <linux/timer.h>
 #include <media/cam_icp.h>
 #include <linux/iopoll.h>
-#include <soc/qcom/socinfo.h>
 
 #include "cam_io_util.h"
 #include "hfi_reg.h"
@@ -539,8 +538,19 @@ void cam_hfi_disable_cpu(void __iomem *icp_base)
 
 	cam_io_w_mb((uint32_t)ICP_INIT_REQUEST_RESET,
 		icp_base + HFI_REG_HOST_ICP_INIT_REQUEST);
+	/*
+	 * Use the passed-in icp_base, NOT g_hfi->csr_base. cam_hfi_disable_cpu()
+	 * is also called on the cam_icp_mgr_hw_open() error-unwind path
+	 * (hfi_init_failed:) which runs BEFORE cam_hfi_init() allocates g_hfi — so
+	 * g_hfi is NULL there and "g_hfi->csr_base" was a NULL-deref that oopsed the
+	 * kernel (cam_hfi_disable_cpu+0xac) whenever ICP FW bring-up failed, taking
+	 * the whole device down instead of failing cleanly. g_hfi->csr_base is
+	 * always assigned icp_base anyway (cam_hfi_init/cam_hfi_resume), so this is
+	 * functionally identical on the success path and crash-safe on the failure
+	 * path.
+	 */
 	cam_io_w_mb((uint32_t)INTR_DISABLE,
-		g_hfi->csr_base + HFI_REG_A5_CSR_A2HOSTINTEN);
+		icp_base + HFI_REG_A5_CSR_A2HOSTINTEN);
 }
 
 void cam_hfi_enable_cpu(void __iomem *icp_base)
@@ -643,7 +653,7 @@ int cam_hfi_init(uint8_t event_driven_mode, struct hfi_mem_info *hfi_mem,
 	struct hfi_qtbl *qtbl;
 	struct hfi_qtbl_hdr *qtbl_hdr;
 	struct hfi_q_hdr *cmd_q_hdr, *msg_q_hdr, *dbg_q_hdr;
-	uint32_t hw_version, soc_version, fw_version, status = 0;
+	uint32_t hw_version, fw_version, status = 0;
 	uint32_t retry_cnt = 0;
 	struct sfr_buf *sfr_buffer;
 
@@ -665,7 +675,6 @@ int cam_hfi_init(uint8_t event_driven_mode, struct hfi_mem_info *hfi_mem,
 
 	memcpy(&g_hfi->map, hfi_mem, sizeof(g_hfi->map));
 	g_hfi->hfi_state = HFI_DEINIT;
-	soc_version = socinfo_get_version();
 	if (debug) {
 		cam_io_w_mb(
 		(uint32_t)(ICP_FLAG_CSR_A5_EN | ICP_FLAG_CSR_WAKE_UP_EN |
@@ -891,7 +900,7 @@ void cam_hfi_deinit(void __iomem *icp_base)
 	g_hfi->cmd_q_state = false;
 	g_hfi->msg_q_state = false;
 
-	kzfree(g_hfi);
+	kfree_sensitive(g_hfi);
 	g_hfi = NULL;
 
 err:

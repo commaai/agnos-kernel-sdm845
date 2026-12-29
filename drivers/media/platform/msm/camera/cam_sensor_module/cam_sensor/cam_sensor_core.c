@@ -20,49 +20,6 @@
 #include "cam_packet_util.h"
 
 
-/*for tof camera Begin*/
-//static bool is_tof_sensor;
-#define TOF_SENSOR_ID	(0x1EC)
-#define TOF_RESET_REG	(0xC022)
-#define TOF_GROUP_HOLD_REG	(0x0104)
-static bool tof_sensor_check(struct cam_sensor_ctrl_t *s_ctrl)
-{
-	uint16_t current_sensor_id = s_ctrl->sensordata->slave_info.sensor_id;
-
-	if(current_sensor_id == TOF_SENSOR_ID)
-		return true;
-	else
-		return false;
-}
-
-static int cam_sensor_rstb_sync(void *data)
-{
-	uint16_t fps;
-	uint32_t u_delay = 0;
-	fps = cam_sensor_get_fps();
-	u_delay = (1000*1000)/fps;
-	if((1000*1000)%fps > 0)
-		u_delay++;
-
-	if(u_delay == 0){
-		CAM_ERR(CAM_EEPROM,"mdelsy = 0,error fps");
-		return -1;
-	}
-	while(1){
-		if(kthread_should_stop())
-			return -1;
-
-		cam_res_mgr_gpio_set_value(8,0);
-		mdelay(1);
-		cam_res_mgr_gpio_set_value(8,1);
-		set_current_state(TASK_UNINTERRUPTIBLE);
-
-		udelay(u_delay - (1*1000));
-	}
-	return 0;
-}
-/*for tof camera End*/
-
 static void cam_sensor_update_req_mgr(
 	struct cam_sensor_ctrl_t *s_ctrl,
 	struct cam_packet *csl_packet)
@@ -310,22 +267,8 @@ static int32_t cam_sensor_i2c_modes_util(
 {
 	int32_t rc = 0;
 	uint32_t i, size;
-	struct cam_sensor_ctrl_t *s_ctrl;
 
-	s_ctrl = container_of(io_master_info,struct cam_sensor_ctrl_t,io_master_info);
-	bool is_tof_sensor = tof_sensor_check(s_ctrl);
-
-	/*for tof camera Begin*/
-	struct cam_sensor_i2c_reg_array *p_regarray;
-	p_regarray = i2c_list->i2c_settings.reg_setting;
-	/*for tof camera End*/
 	if (i2c_list->op_code == CAM_SENSOR_I2C_WRITE_RANDOM) {
-		/*for tof camera Begin*/
-		if(is_tof_sensor && (p_regarray->reg_addr == TOF_GROUP_HOLD_REG)) {
-			CAM_DBG(CAM_SENSOR, "write TOF_GROUP_HOLD_REG");
-			return 0;
-		}
-		/*for tof camera End*/
 			rc = camera_io_dev_write(io_master_info,
 				&(i2c_list->i2c_settings));
 			if (rc < 0) {
@@ -339,18 +282,7 @@ static int32_t cam_sensor_i2c_modes_util(
 			io_master_info,
 			&(i2c_list->i2c_settings),
 			0);
-		/*for tof camera Begin*/
-		 if(is_tof_sensor && (p_regarray->reg_addr == TOF_RESET_REG)) {
-			 CAM_DBG(CAM_SENSOR, "write TOF_RSET_REG");
-		 }
-		 /*for tof camera End*/
 		if (rc < 0) {
-			/*for tof camera Begin*/
-			if(is_tof_sensor && (p_regarray->reg_addr == TOF_RESET_REG)) {
- 				CAM_DBG(CAM_SENSOR, "write TOF_RSET_REG, i2c will not ack.");
-				return 0;
-			}
-			/*for tof camera End*/
 				CAM_ERR(CAM_SENSOR,
 					"Failed to seq write I2C settings: %d",
 					rc);
@@ -389,7 +321,7 @@ static int32_t cam_sensor_i2c_modes_util(
 	return rc;
 }
 
-int32_t cam_sensor_update_i2c_info(struct cam_cmd_i2c_info *i2c_info,
+static int32_t cam_sensor_update_i2c_info(struct cam_cmd_i2c_info *i2c_info,
 	struct cam_sensor_ctrl_t *s_ctrl)
 {
 	int32_t rc = 0;
@@ -417,7 +349,7 @@ int32_t cam_sensor_update_i2c_info(struct cam_cmd_i2c_info *i2c_info,
 	return rc;
 }
 
-int32_t cam_sensor_update_slave_info(struct cam_cmd_probe *probe_info,
+static int32_t cam_sensor_update_slave_info(struct cam_cmd_probe *probe_info,
 	struct cam_sensor_ctrl_t *s_ctrl)
 {
 	int32_t rc = 0;
@@ -439,7 +371,7 @@ int32_t cam_sensor_update_slave_info(struct cam_cmd_probe *probe_info,
 	return rc;
 }
 
-int32_t cam_handle_cmd_buffers_for_probe(void *cmd_buf,
+static int32_t cam_handle_cmd_buffers_for_probe(void *cmd_buf,
 	struct cam_sensor_ctrl_t *s_ctrl,
 	int32_t cmd_buf_num, uint32_t cmd_buf_length, size_t remain_len)
 {
@@ -491,7 +423,8 @@ int32_t cam_handle_cmd_buffers_for_probe(void *cmd_buf,
 	return rc;
 }
 
-int32_t cam_handle_mem_ptr(uint64_t handle, struct cam_sensor_ctrl_t *s_ctrl)
+static int32_t cam_handle_mem_ptr(uint64_t handle,
+	struct cam_sensor_ctrl_t *s_ctrl)
 {
 	int rc = 0, i;
 	uint32_t *cmd_buf;
@@ -569,7 +502,7 @@ int32_t cam_handle_mem_ptr(uint64_t handle, struct cam_sensor_ctrl_t *s_ctrl)
 	return rc;
 }
 
-void cam_sensor_query_cap(struct cam_sensor_ctrl_t *s_ctrl,
+static void cam_sensor_query_cap(struct cam_sensor_ctrl_t *s_ctrl,
 	struct  cam_sensor_query_cap *query_cap)
 {
 	query_cap->pos_roll = s_ctrl->sensordata->pos_roll;
@@ -624,9 +557,11 @@ void cam_sensor_shutdown(struct cam_sensor_ctrl_t *s_ctrl)
 	if (s_ctrl->sensor_state >= CAM_SENSOR_ACQUIRE)
 		cam_sensor_power_down(s_ctrl);
 
-	rc = cam_destroy_device_hdl(s_ctrl->bridge_intf.device_hdl);
-	if (rc < 0)
-		CAM_ERR(CAM_SENSOR, " failed destroying dhdl");
+	if (s_ctrl->bridge_intf.device_hdl >= 0) {
+		rc = cam_destroy_device_hdl(s_ctrl->bridge_intf.device_hdl);
+		if (rc < 0)
+			CAM_ERR(CAM_SENSOR, " failed destroying dhdl");
+	}
 	s_ctrl->bridge_intf.device_hdl = -1;
 	s_ctrl->bridge_intf.link_hdl = -1;
 	s_ctrl->bridge_intf.session_hdl = -1;
@@ -642,7 +577,7 @@ void cam_sensor_shutdown(struct cam_sensor_ctrl_t *s_ctrl)
 	s_ctrl->sensor_state = CAM_SENSOR_INIT;
 }
 
-int cam_sensor_match_id(struct cam_sensor_ctrl_t *s_ctrl)
+static int cam_sensor_match_id(struct cam_sensor_ctrl_t *s_ctrl)
 {
 	int rc = 0;
 	uint32_t chipid = 0;
@@ -679,7 +614,6 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 	struct cam_control *cmd = (struct cam_control *)arg;
 	struct cam_sensor_power_ctrl_t *power_info =
 		&s_ctrl->sensordata->power_info;
-	bool is_tof_sensor;
 
 	if (!s_ctrl || !arg) {
 		CAM_ERR(CAM_SENSOR, "s_ctrl is NULL");
@@ -694,12 +628,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		}
 	}
 
-	is_tof_sensor = tof_sensor_check(s_ctrl);
-
 	mutex_lock(&(s_ctrl->cam_sensor_mutex));
-	/*for tof camera Begin*/
-	tof_sensor_check(s_ctrl);
-	/*for tof camera End*/
 	switch (cmd->op_code) {
 	case CAM_SENSOR_PROBE_CMD: {
 		if (s_ctrl->is_probe_succeed == 1) {
@@ -766,9 +695,6 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 			s_ctrl->soc_info.index,
 			s_ctrl->sensordata->slave_info.sensor_slave_addr,
 			s_ctrl->sensordata->slave_info.sensor_id);
-
-		if(tof_sensor_check(s_ctrl))
-			tl_dev_fill_afe_reg(s_ctrl);
 
 		rc = cam_sensor_power_down(s_ctrl);
 		if (rc < 0) {
@@ -956,9 +882,8 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 			CAM_ERR(CAM_SENSOR, "Failed CCI Config: %d", rc);
 			goto release_mutex;
 		}
-		if (!is_tof_sensor &&  //for tof camera
-				 s_ctrl->i2c_data.init_settings.is_settings_valid &&
-				 (s_ctrl->i2c_data.init_settings.request_id == 0)) {
+		if (s_ctrl->i2c_data.init_settings.is_settings_valid &&
+			(s_ctrl->i2c_data.init_settings.request_id == 0)) {
 
 			rc = cam_sensor_apply_settings(s_ctrl, 0,
 				CAM_SENSOR_PACKET_OPCODE_SENSOR_INITIAL_CONFIG);
@@ -978,24 +903,6 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 
 		if (s_ctrl->i2c_data.config_settings.is_settings_valid &&
 			(s_ctrl->i2c_data.config_settings.request_id == 0)) {
-			/*for tof camera Begin*/
-			if (is_tof_sensor) {
-			    rc = cam_sensor_apply_settings(s_ctrl, 0,
-				    CAM_SENSOR_PACKET_OPCODE_SENSOR_INITIAL_CONFIG);
-			    if (rc < 0) {
-				    CAM_ERR(CAM_SENSOR,
-					    "cannot apply init settings");
-				    goto release_mutex;
-			    }
-			    rc = delete_request(&s_ctrl->i2c_data.init_settings);
-			    if (rc < 0) {
-				     CAM_ERR(CAM_SENSOR,
-					    "Fail in deleting the Init settings");
-				     goto release_mutex;
-			    }
-			    s_ctrl->i2c_data.init_settings.request_id = -1;
-			}
-			/*for tof camera End*/
 			rc = cam_sensor_apply_settings(s_ctrl, 0,
 				CAM_SENSOR_PACKET_OPCODE_SENSOR_CONFIG);
 			if (rc < 0) {
@@ -1048,7 +955,7 @@ int cam_sensor_publish_dev_info(struct cam_req_mgr_device_info *info)
 		return -EINVAL;
 
 	info->dev_id = CAM_REQ_MGR_DEVICE_SENSOR;
-	strlcpy(info->name, CAM_SENSOR_NAME, sizeof(info->name));
+	strscpy(info->name, CAM_SENSOR_NAME, sizeof(info->name));
 	info->p_delay = 2;
 	info->trigger = CAM_TRIGGER_POINT_SOF;
 
@@ -1098,7 +1005,7 @@ int cam_sensor_power(struct v4l2_subdev *sd, int on)
 
 int cam_sensor_power_up(struct cam_sensor_ctrl_t *s_ctrl)
 {
-	int rc;
+	int rc, release_rc;
 	struct cam_sensor_power_ctrl_t *power_info;
 	struct cam_camera_slave_info *slave_info;
 	struct cam_hw_soc_info *soc_info =
@@ -1117,6 +1024,15 @@ int cam_sensor_power_up(struct cam_sensor_ctrl_t *s_ctrl)
 		return -EINVAL;
 	}
 
+	/* The CCI parent must mux MCLK before the timed sensor power sequence. */
+	if (s_ctrl->io_master_info.master_type == CCI_MASTER) {
+		rc = camera_io_init(&s_ctrl->io_master_info);
+		if (rc < 0) {
+			CAM_ERR(CAM_SENSOR, "cci_init failed: rc: %d", rc);
+			return rc;
+		}
+	}
+
 	if (s_ctrl->bob_pwm_switch) {
 		rc = cam_sensor_bob_pwm_mode_switch(soc_info,
 			s_ctrl->bob_reg_index, true);
@@ -1130,12 +1046,14 @@ int cam_sensor_power_up(struct cam_sensor_ctrl_t *s_ctrl)
 	rc = cam_sensor_core_power_up(power_info, soc_info);
 	if (rc < 0) {
 		CAM_ERR(CAM_SENSOR, "power up the core is failed:%d", rc);
+		if (s_ctrl->io_master_info.master_type == CCI_MASTER) {
+			release_rc = camera_io_release(&s_ctrl->io_master_info);
+			if (release_rc)
+				CAM_ERR(CAM_SENSOR,
+					"cci_release failed: rc: %d", release_rc);
+		}
 		return rc;
 	}
-
-	rc = camera_io_init(&(s_ctrl->io_master_info));
-	if (rc < 0)
-		CAM_ERR(CAM_SENSOR, "cci_init failed: rc: %d", rc);
 
 	return rc;
 }
@@ -1185,65 +1103,23 @@ int cam_sensor_apply_settings(struct cam_sensor_ctrl_t *s_ctrl,
 	uint64_t top = 0, del_req_id = 0;
 	struct i2c_settings_array *i2c_set = NULL;
 	struct i2c_settings_list *i2c_list;
-	/*for tof camera Begin*/
-	enum EEPROM_DATA_OP_T op_code = EEPROM_DEFAULT_DATA;
-	bool is_tof_sensor = tof_sensor_check(s_ctrl);
 
 	if (req_id == 0) {
 		switch (opcode) {
 		case CAM_SENSOR_PACKET_OPCODE_SENSOR_STREAMON: {
 			i2c_set = &s_ctrl->i2c_data.streamon_settings;
-			/*for tof camera Begin*/
-			if(is_tof_sensor) {
-			if(tof_sensor_check_sync()){
-				s_ctrl->rstb_sync.rstb_thread = kthread_create(cam_sensor_rstb_sync,(void *)s_ctrl,"rstb_thread");
-				wake_up_process(s_ctrl->rstb_sync.rstb_thread);
-			}
-				i2c_set->request_id = 0;
-				i2c_set->is_settings_valid = 1;
-				op_code = EEPROM_STREAMON_DATA;
-				transmit_sensor_reg_setting_get(&i2c_set->list_head,op_code);
-			}
-			/*for tof camera End*/
 			break;
 		}
 		case CAM_SENSOR_PACKET_OPCODE_SENSOR_INITIAL_CONFIG: {
 			i2c_set = &s_ctrl->i2c_data.init_settings;
-			/*for tof camera Begin*/
-			if(is_tof_sensor) {
-				i2c_set->request_id = 0;
-				i2c_set->is_settings_valid = 1;
-				op_code = EEPROM_INIT_DATA;
-				transmit_sensor_reg_setting_get(&i2c_set->list_head,op_code);
-			}
-			/*for tof camera End*/
 			break;
 		}
 		case CAM_SENSOR_PACKET_OPCODE_SENSOR_CONFIG: {
 			i2c_set = &s_ctrl->i2c_data.config_settings;
-			/*for tof camera Begin*/
-			if(is_tof_sensor) {
-				i2c_set->request_id = 0;
-				i2c_set->is_settings_valid = 1;
-				op_code = EEPROM_CONFIG_DATA;
-				transmit_sensor_reg_setting_get(&i2c_set->list_head,op_code);
-			}
-			/*for tof camera End*/
 			break;
 		}
 		case CAM_SENSOR_PACKET_OPCODE_SENSOR_STREAMOFF: {
 			i2c_set = &s_ctrl->i2c_data.streamoff_settings;
-			/*for tof camera Begin*/
-			if(is_tof_sensor) {
-				if(tof_sensor_check_sync()){
-					kthread_stop(s_ctrl->rstb_sync.rstb_thread);
-				}
-				i2c_set->request_id = 0;
-				i2c_set->is_settings_valid = 1;
-				op_code = EEPROM_STREAMOFF_DATA;
-				transmit_sensor_reg_setting_get(&i2c_set->list_head,op_code);
-			}
-			/*for tof camera End*/
 			break;
 		}
 		case CAM_SENSOR_PACKET_OPCODE_SENSOR_UPDATE:
@@ -1254,32 +1130,9 @@ int cam_sensor_apply_settings(struct cam_sensor_ctrl_t *s_ctrl,
 		if (i2c_set->is_settings_valid == 1) {
 			list_for_each_entry(i2c_list,
 				&(i2c_set->list_head), list) {
-
-		///ALTEK_TAG_HwMiniISP>>>
-				if((i2c_list->i2c_settings.size > 0) &&
-					(i2c_list->i2c_settings.reg_setting[0].reg_addr == 0xABCD) && 
-					(i2c_list->i2c_settings.reg_setting[0].reg_data == 0xEF) )
-					{
-						CAM_DBG(CAM_SENSOR,
-						"line:%d ALTEK_AL6100 skip cci cmd. slave_addr:0x%x, sensor_id:0x%x, total_tbl_size[%d], reg_addr[1]=0x%x, reg_data[1]=0x%x",
-						__LINE__, 
-						s_ctrl->sensordata->slave_info.sensor_slave_addr,
-				        s_ctrl->sensordata->slave_info.sensor_id,
-						i2c_list->i2c_settings.size,
-						i2c_list->i2c_settings.reg_setting[1].reg_addr,
-						i2c_list->i2c_settings.reg_setting[1].reg_data
-						);
-						goto SKIP_CCI_CASE1;
-
-					}
-		///ALTEK_TAG_HwMiniISP<<<
-
 				rc = cam_sensor_i2c_modes_util(
 					&(s_ctrl->io_master_info),
 					i2c_list);
-///ALTEK_TAG_HwMiniISP>>>
-SKIP_CCI_CASE1:
-///ALTEK_TAG_HwMiniISP<<<
 				if (rc < 0) {
 					CAM_ERR(CAM_SENSOR,
 						"Failed to apply settings: %d",
@@ -1288,11 +1141,6 @@ SKIP_CCI_CASE1:
 				}
 			}
 		}
-		/*for tof camera Begin*/
-		if(op_code != EEPROM_DEFAULT_DATA){
-			transmit_sensor_reg_setting_ret(&i2c_set->list_head,op_code);
-		}
-		/*for tof camera End*/
 	} else {
 		offset = req_id % MAX_PER_FRAME_ARRAY;
 		i2c_set = &(s_ctrl->i2c_data.per_frame[offset]);
@@ -1300,31 +1148,9 @@ SKIP_CCI_CASE1:
 			i2c_set->request_id == req_id) {
 			list_for_each_entry(i2c_list,
 				&(i2c_set->list_head), list) {
-
-		///ALTEK_TAG_HwMiniISP>>>
-				if((i2c_list->i2c_settings.size > 0) &&
-					(i2c_list->i2c_settings.reg_setting[0].reg_addr == 0xABCD) && 
-					(i2c_list->i2c_settings.reg_setting[0].reg_data == 0xEF) )
-					{
-						CAM_DBG(CAM_SENSOR,
-						"line:%d ALTEK_AL6100 skip cci cmd. slave_addr:0x%x, sensor_id:0x%x, total_tbl_size[%d], reg_addr[1]=0x%x, reg_data[1]=0x%x",
-						__LINE__, 
-						s_ctrl->sensordata->slave_info.sensor_slave_addr,
-				        s_ctrl->sensordata->slave_info.sensor_id,
-						i2c_list->i2c_settings.size,
-						i2c_list->i2c_settings.reg_setting[1].reg_addr,
-						i2c_list->i2c_settings.reg_setting[1].reg_data
-						);
-						goto SKIP_CCI_CASE2;
-
-					}
-		///ALTEK_TAG_HwMiniISP<<<
 				rc = cam_sensor_i2c_modes_util(
 					&(s_ctrl->io_master_info),
 					i2c_list);
-///ALTEK_TAG_HwMiniISP>>>
-SKIP_CCI_CASE2:
-///ALTEK_TAG_HwMiniISP<<<
 				if (rc < 0) {
 					CAM_ERR(CAM_SENSOR,
 						"Failed to apply settings: %d",

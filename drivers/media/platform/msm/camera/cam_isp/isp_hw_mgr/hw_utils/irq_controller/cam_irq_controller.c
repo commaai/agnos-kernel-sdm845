@@ -129,10 +129,11 @@ int cam_irq_controller_deinit(void **irq_controller)
 	return 0;
 }
 
-int cam_irq_controller_init(const char       *name,
+int __cam_irq_controller_init(const char     *name,
 	void __iomem                         *mem_base,
 	struct cam_irq_controller_reg_info   *register_info,
-	void                                **irq_controller)
+	void                                **irq_controller,
+	struct lock_class_key                *key)
 {
 	struct cam_irq_controller *controller = NULL;
 	int i, rc = 0;
@@ -214,6 +215,7 @@ int cam_irq_controller_init(const char       *name,
 		INIT_LIST_HEAD(&controller->th_list_head[i]);
 
 	spin_lock_init(&controller->lock);
+	lockdep_set_class(&controller->lock, key);
 
 	controller->hdl_idx = 1;
 	*irq_controller = controller;
@@ -321,7 +323,7 @@ int cam_irq_controller_subscribe_irq(void *irq_controller,
 	if (controller->hdl_idx > 0x3FFFFFFF)
 		controller->hdl_idx = 1;
 
-	need_lock = !in_irq();
+	need_lock = !in_hardirq();
 	if (need_lock)
 		spin_lock_irqsave(&controller->lock, flags);
 	for (i = 0; i < controller->num_registers; i++) {
@@ -370,7 +372,7 @@ int cam_irq_controller_enable_irq(void *irq_controller, uint32_t handle)
 	if (!controller)
 		return rc;
 
-	need_lock = !in_irq();
+	need_lock = !in_hardirq();
 	if (need_lock)
 		spin_lock_irqsave(&controller->lock, flags);
 
@@ -426,7 +428,7 @@ int cam_irq_controller_disable_irq(void *irq_controller, uint32_t handle)
 	if (!controller)
 		return rc;
 
-	need_lock = !in_irq();
+	need_lock = !in_hardirq();
 	if (need_lock)
 		spin_lock_irqsave(&controller->lock, flags);
 
@@ -495,7 +497,7 @@ int cam_irq_controller_unsubscribe_irq(void *irq_controller,
 	int                         rc = -EINVAL;
 	bool                        need_lock;
 
-	need_lock = !in_irq();
+	need_lock = !in_hardirq();
 	if (need_lock)
 		spin_lock_irqsave(&controller->lock, flags);
 
@@ -708,9 +710,9 @@ irqreturn_t cam_irq_controller_handle_irq(int irq_num, void *priv)
 			if (irq_register->top_half_enable_mask[j] &
 				controller->irq_status_arr[i])
 				need_th_processing[j] = true;
-				CAM_DBG(CAM_IRQ_CTRL,
-					"i %d j %d need_th_processing = %d",
-					i, j, need_th_processing[j]);
+			CAM_DBG(CAM_IRQ_CTRL,
+				"i %d j %d need_th_processing = %d",
+				i, j, need_th_processing[j]);
 		}
 	}
 

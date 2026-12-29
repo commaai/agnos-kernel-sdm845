@@ -19,7 +19,6 @@
 #include <linux/of.h>
 #include <linux/module.h>
 #include <linux/irqreturn.h>
-#include <linux/ion.h>
 #include <linux/iommu.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
@@ -121,7 +120,6 @@ struct cam_sensor_ctrl_t {
 	struct intf_params bridge_intf;
 	uint32_t streamon_count;
 	uint32_t streamoff_count;
-	struct tof_sensor_rstb_thread rstb_sync;
 	int bob_reg_index;
 	bool bob_pwm_switch;
 };

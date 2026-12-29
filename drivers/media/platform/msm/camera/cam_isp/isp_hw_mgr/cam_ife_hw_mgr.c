@@ -14,7 +14,6 @@
 #include <linux/string.h>
 #include <linux/uaccess.h>
 #include <linux/debugfs.h>
-#include <soc/qcom/scm.h>
 #include <uapi/media/cam_isp.h>
 #include "cam_smmu_api.h"
 #include "cam_req_mgr_workq.h"
@@ -51,38 +50,6 @@ static uint32_t blob_type_hw_cmd_map[CAM_ISP_GENERIC_BLOB_TYPE_MAX] = {
 };
 
 static struct cam_ife_hw_mgr g_ife_hw_mgr;
-
-static int cam_ife_notify_safe_lut_scm(bool safe_trigger)
-{
-	uint32_t camera_hw_version, rc = 0;
-	struct scm_desc desc = {0};
-
-	rc = cam_cpas_get_cpas_hw_version(&camera_hw_version);
-	if (!rc) {
-		switch (camera_hw_version) {
-		case CAM_CPAS_TITAN_170_V100:
-		case CAM_CPAS_TITAN_170_V110:
-		case CAM_CPAS_TITAN_175_V100:
-
-			desc.arginfo = SCM_ARGS(2, SCM_VAL, SCM_VAL);
-			desc.args[0] = SMMU_SE_IFE;
-			desc.args[1] = safe_trigger;
-
-			CAM_DBG(CAM_ISP, "Safe scm call %d", safe_trigger);
-			if (scm_call2(SCM_SIP_FNID(TZ_SVC_SMMU_PROGRAM,
-					TZ_SAFE_SYSCALL_ID), &desc)) {
-				CAM_ERR(CAM_ISP,
-					"scm call to Enable Safe failed");
-				rc = -EINVAL;
-			}
-			break;
-		default:
-			break;
-		}
-	}
-
-	return rc;
-}
 
 static int cam_ife_mgr_get_hw_caps(void *hw_mgr_priv,
 	void *hw_caps_args)
@@ -713,7 +680,7 @@ static int cam_ife_hw_mgr_acquire_res_ife_out_rdi(
 	ife_out_res->hw_res[0] = vfe_acquire.vfe_out.rsrc_node;
 	ife_out_res->is_dual_vfe = 0;
 	ife_out_res->res_id = vfe_out_res_id;
-	ife_out_res->res_type = CAM_ISP_RESOURCE_VFE_OUT;
+	ife_out_res->res_type = CAM_IFE_HW_MGR_RES_IFE_OUT;
 	ife_src_res->child[ife_src_res->num_children++] = ife_out_res;
 
 	return 0;
@@ -801,7 +768,7 @@ static int cam_ife_hw_mgr_acquire_res_ife_out_pixel(
 				ife_out_res->hw_res[j]->res_id);
 
 		}
-		ife_out_res->res_type = CAM_ISP_RESOURCE_VFE_OUT;
+		ife_out_res->res_type = CAM_IFE_HW_MGR_RES_IFE_OUT;
 		ife_out_res->res_id = out_port->res_type;
 		ife_out_res->parent = ife_src_res;
 		ife_src_res->child[ife_src_res->num_children++] = ife_out_res;
@@ -914,7 +881,7 @@ static int cam_ife_hw_mgr_acquire_res_ife_src(
 			CAM_ERR(CAM_ISP, "Wrong IFE CSID Resource Node");
 			goto err;
 		}
-		ife_src_res->res_type = vfe_acquire.rsrc_type;
+		ife_src_res->res_type = CAM_IFE_HW_MGR_RES_IFE_SRC;
 		ife_src_res->res_id = vfe_acquire.vfe_in.res_id;
 		ife_src_res->is_dual_vfe = csid_res->is_dual_vfe;
 
@@ -1168,7 +1135,7 @@ static int cam_ife_hw_mgr_acquire_res_ife_csid_ipp(
 		goto end;
 	}
 
-	csid_res->res_type = CAM_ISP_RESOURCE_PIX_PATH;
+	csid_res->res_type = CAM_IFE_HW_MGR_RES_CSID;
 	csid_res->res_id = CAM_IFE_PIX_PATH_RES_IPP;
 
 	if (in_port->usage_type)
@@ -1332,8 +1299,7 @@ static int cam_ife_hw_mgr_acquire_res_ife_csid_rdi(
 			goto put_res;
 		}
 
-		csid_res->res_type = (enum cam_ife_hw_mgr_res_type)
-			CAM_ISP_RESOURCE_PIX_PATH;
+		csid_res->res_type = CAM_IFE_HW_MGR_RES_CSID;
 		csid_res->res_id = csid_acquire.res_id;
 		csid_res->is_dual_vfe = 0;
 		csid_res->hw_res[0] = csid_acquire.node_res;
@@ -1473,7 +1439,7 @@ err:
 	return rc;
 }
 
-void cam_ife_cam_cdm_callback(uint32_t handle, void *userdata,
+static void cam_ife_cam_cdm_callback(uint32_t handle, void *userdata,
 	enum cam_cdm_cb_status status, uint64_t cookie)
 {
 	struct cam_ife_hw_mgr_ctx *ctx = NULL;
@@ -2065,18 +2031,6 @@ static int cam_ife_mgr_stop_hw(void *hw_mgr_priv, void *stop_hw_args)
 		"Stop success for ctx id:%d rc :%d", ctx->ctx_index, rc);
 
 end:
-
-	mutex_lock(&g_ife_hw_mgr.ctx_mutex);
-	if (!atomic_dec_return(&g_ife_hw_mgr.active_ctx_cnt)) {
-		rc = cam_ife_notify_safe_lut_scm(CAM_IFE_SAFE_DISABLE);
-		if (rc) {
-			CAM_ERR(CAM_ISP,
-				"SAFE SCM call failed:Check TZ/HYP dependency");
-			rc = 0;
-		}
-	}
-	mutex_unlock(&g_ife_hw_mgr.ctx_mutex);
-
 	return rc;
 }
 
@@ -2240,19 +2194,21 @@ static int cam_ife_mgr_start_hw(void *hw_mgr_priv, void *start_hw_args)
 		CAM_ERR(CAM_ISP, "Init failed");
 		goto err;
 	}
+	ctx->init_done = true;
 
 start_only:
 
-	mutex_lock(&g_ife_hw_mgr.ctx_mutex);
-	if (!atomic_fetch_inc(&g_ife_hw_mgr.active_ctx_cnt)) {
-		rc = cam_ife_notify_safe_lut_scm(CAM_IFE_SAFE_ENABLE);
-		if (rc) {
-			CAM_ERR(CAM_ISP,
-				"SAFE SCM call failed:Check TZ/HYP dependency");
-			rc = -1;
-		}
+	/*
+	 * Restart after a flush: an RDI write master that saw an unbounded
+	 * frame (two frame starts without a frame end) keeps receiving SOFs
+	 * but never signals buf done again, and stopping/starting the
+	 * resources does not clear it. Reset the core so it starts clean.
+	 */
+	if (start_isp->start_only && ctx->is_rdi_only_context) {
+		for (i = 0; i < ctx->num_base; i++)
+			cam_ife_mgr_reset_vfe_hw(&g_ife_hw_mgr,
+				ctx->base[i].idx);
 	}
-	mutex_unlock(&g_ife_hw_mgr.ctx_mutex);
 
 	CAM_DBG(CAM_ISP, "start cdm interface");
 	rc = cam_cdm_stream_on(ctx->cdm_handle);
@@ -2322,7 +2278,6 @@ start_only:
 		}
 	}
 
-	ctx->init_done = true;
 	/* Start IFE root node: do nothing */
 	CAM_DBG(CAM_ISP, "Start success for ctx id:%d", ctx->ctx_index);
 
@@ -2519,7 +2474,7 @@ static int cam_isp_blob_clock_update(
 	ctx = prepare->ctxt_to_hw_map;
 
 	CAM_DBG(CAM_PERF,
-		"usage=%u left_clk= %lu right_clk=%lu",
+		"usage=%u left_clk= %llu right_clk=%llu",
 		clock_config->usage_type,
 		clock_config->left_pix_hz,
 		clock_config->right_pix_hz);
@@ -4345,13 +4300,11 @@ static int cam_ife_hw_mgr_debug_register(void)
 		goto err;
 	}
 
-	if (!debugfs_create_u32("enable_recovery",
+	/* debugfs_create_u32() returns void */
+	debugfs_create_u32("enable_recovery",
 		0644,
 		g_ife_hw_mgr.debug_cfg.dentry,
-		&g_ife_hw_mgr.debug_cfg.enable_recovery)) {
-		CAM_ERR(CAM_ISP, "failed to create enable_recovery");
-		goto err;
-	}
+		&g_ife_hw_mgr.debug_cfg.enable_recovery);
 
 	if (!debugfs_create_file("ife_camif_debug",
 		0644,
@@ -4367,6 +4320,24 @@ static int cam_ife_hw_mgr_debug_register(void)
 err:
 	debugfs_remove_recursive(g_ife_hw_mgr.debug_cfg.dentry);
 	return -ENOMEM;
+}
+
+void cam_ife_hw_mgr_deinit(void *token)
+{
+	int i;
+
+	cam_smmu_unset_client_page_fault_handler(
+		g_ife_hw_mgr.mgr_common.img_iommu_hdl, token);
+	debugfs_remove_recursive(g_ife_hw_mgr.debug_cfg.dentry);
+	cam_req_mgr_workq_destroy(&g_ife_hw_mgr.workq);
+	for (i = 0; i < CAM_CTX_MAX; i++) {
+		cam_tasklet_deinit(&g_ife_hw_mgr.mgr_common.tasklet_pool[i]);
+		kfree(g_ife_hw_mgr.ctx_pool[i].cdm_cmd);
+	}
+	cam_smmu_ops(g_ife_hw_mgr.mgr_common.img_iommu_hdl, CAM_SMMU_DETACH);
+	cam_smmu_destroy_handle(g_ife_hw_mgr.mgr_common.img_iommu_hdl);
+	cam_smmu_destroy_handle(g_ife_hw_mgr.mgr_common.img_iommu_hdl_secure);
+	mutex_destroy(&g_ife_hw_mgr.ctx_mutex);
 }
 
 int cam_ife_hw_mgr_init(struct cam_hw_mgr_intf *hw_mgr_intf, int *iommu_hdl)
@@ -4409,8 +4380,15 @@ int cam_ife_hw_mgr_init(struct cam_hw_mgr_intf *hw_mgr_intf, int *iommu_hdl)
 		}
 	}
 	if (j == 0) {
-		CAM_ERR(CAM_ISP, "no valid IFE HW");
-		return -EINVAL;
+		/*
+		 * On mainline the IFE/VFE HW drivers probe via deferred
+		 * probe and may not be up yet when cam-isp first probes. Return
+		 * -EPROBE_DEFER (not -EINVAL) so cam-isp retries once the VFE/CSID
+		 * HW is registered, instead of failing permanently (which left
+		 * cam-isp with no subdev node).
+		 */
+		CAM_DBG(CAM_ISP, "no valid IFE HW yet, defer");
+		return -EPROBE_DEFER;
 	}
 
 	/* fill csid hw intf information */
@@ -4437,20 +4415,20 @@ int cam_ife_hw_mgr_init(struct cam_hw_mgr_intf *hw_mgr_intf, int *iommu_hdl)
 	 *  Also, we have to release them once we have the
 	 *  deinit support
 	 */
-	if (cam_smmu_get_handle("ife",
-		&g_ife_hw_mgr.mgr_common.img_iommu_hdl)) {
+	rc = cam_smmu_get_handle("ife", &g_ife_hw_mgr.mgr_common.img_iommu_hdl);
+	if (rc) {
 		CAM_ERR(CAM_ISP, "Can not get iommu handle");
-		return -EINVAL;
+		return rc;
 	}
 
-	if (cam_smmu_ops(g_ife_hw_mgr.mgr_common.img_iommu_hdl,
-		CAM_SMMU_ATTACH)) {
+	rc = cam_smmu_ops(g_ife_hw_mgr.mgr_common.img_iommu_hdl, CAM_SMMU_ATTACH);
+	if (rc) {
 		CAM_ERR(CAM_ISP, "Attach iommu handle failed.");
 		goto attach_fail;
 	}
 
-	if (cam_smmu_get_handle("cam-secure",
-		&g_ife_hw_mgr.mgr_common.img_iommu_hdl_secure)) {
+	rc = cam_smmu_get_handle("cam-secure", &g_ife_hw_mgr.mgr_common.img_iommu_hdl_secure);
+	if (rc) {
 		CAM_ERR(CAM_ISP, "Failed to get secure iommu handle");
 		goto secure_fail;
 	}
@@ -4470,7 +4448,6 @@ int cam_ife_hw_mgr_init(struct cam_hw_mgr_intf *hw_mgr_intf, int *iommu_hdl)
 		g_ife_hw_mgr.mgr_common.cmd_iommu_hdl_secure = -1;
 	}
 
-	atomic_set(&g_ife_hw_mgr.active_ctx_cnt, 0);
 	for (i = 0; i < CAM_CTX_MAX; i++) {
 		memset(&g_ife_hw_mgr.ctx_pool[i], 0,
 			sizeof(g_ife_hw_mgr.ctx_pool[i]));
@@ -4522,7 +4499,7 @@ int cam_ife_hw_mgr_init(struct cam_hw_mgr_intf *hw_mgr_intf, int *iommu_hdl)
 
 	/* Create Worker for ife_hw_mgr with 10 tasks */
 	rc = cam_req_mgr_workq_create("cam_ife_worker", 10,
-			&g_ife_hw_mgr.workq, CRM_WORKQ_USAGE_NON_IRQ, 0);
+			&g_ife_hw_mgr.workq, 0);
 	if (rc < 0) {
 		CAM_ERR(CAM_ISP, "Unable to create worker");
 		goto end;

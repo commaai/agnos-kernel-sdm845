@@ -383,15 +383,4 @@ struct msm_camera_gpio_conf {
 	uint8_t camera_on_table_size;
 	struct msm_camera_gpio_num_info *gpio_num_info;
 };
-
-/*for tof camera  Begin*/
-enum EEPROM_DATA_OP_T{
-	EEPROM_DEFAULT_DATA = 0,
-	EEPROM_INIT_DATA,
-	EEPROM_CONFIG_DATA,
-	EEPROM_STREAMON_DATA,
-	EEPROM_STREAMOFF_DATA,
-	EEPROM_OTHER_DATA,
-};
-/*for tof camera  End*/
 #endif /* _CAM_SENSOR_CMN_HEADER_ */

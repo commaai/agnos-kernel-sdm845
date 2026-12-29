@@ -13,7 +13,7 @@
 #include <linux/device.h>
 #include <linux/platform_device.h>
 #include <linux/of.h>
-#include <linux/msm-bus.h>
+#include <linux/interconnect.h>
 #include <linux/pm_opp.h>
 #include <linux/slab.h>
 #include <linux/module.h>
@@ -59,27 +59,49 @@ int cam_cpas_util_reg_update(struct cam_hw_info *cpas_hw,
 	return 0;
 }
 
+/*
+ * Peak bandwidth (kBps) on the CPU -> camera config (AHB) path for each
+ * cam_vote_level, as in the downstream sdm845 "cam_ahb" msm-bus table.
+ */
+static const u32 cam_cpas_ahb_ib_kbps[CAM_MAX_VOTE] = {
+	[CAM_SUSPEND_VOTE] = 0,
+	[CAM_MINSVS_VOTE] = 76500,
+	[CAM_LOWSVS_VOTE] = 76500,
+	[CAM_SVS_VOTE] = 150000,
+	[CAM_SVSL1_VOTE] = 150000,
+	[CAM_NOMINAL_VOTE] = 300000,
+	[CAM_TURBO_VOTE] = 300000,
+};
+
 static int cam_cpas_util_vote_bus_client_level(
 	struct cam_cpas_bus_client *bus_client, unsigned int level)
 {
+	int rc;
+
 	if (!bus_client->valid || (bus_client->dyn_vote == true)) {
 		CAM_ERR(CAM_CPAS, "Invalid params %d %d", bus_client->valid,
 			bus_client->dyn_vote);
 		return -EINVAL;
 	}
 
-	if (level >= bus_client->num_usecases) {
-		CAM_ERR(CAM_CPAS, "Invalid vote level=%d, usecases=%d", level,
-			bus_client->num_usecases);
+	if (level >= CAM_MAX_VOTE) {
+		CAM_ERR(CAM_CPAS, "Invalid vote level=%d", level);
 		return -EINVAL;
 	}
 
 	if (level == bus_client->curr_vote_level)
 		return 0;
 
-	CAM_DBG(CAM_CPAS, "Bus client=[%d][%s] index[%d]",
-		bus_client->client_id, bus_client->name, level);
-	msm_bus_scale_client_update_request(bus_client->client_id, level);
+	CAM_DBG(CAM_CPAS, "Bus client=[%s] index[%d]",
+		bus_client->name, level);
+
+	rc = icc_set_bw(bus_client->icc_path, 0,
+		kBps_to_icc(cam_cpas_ahb_ib_kbps[level]));
+	if (rc) {
+		CAM_ERR(CAM_CPAS, "Bus client=[%s] level %d vote failed rc=%d",
+			bus_client->name, level, rc);
+		return rc;
+	}
 	bus_client->curr_vote_level = level;
 
 	return 0;
@@ -89,10 +111,8 @@ static int cam_cpas_util_vote_bus_client_bw(
 	struct cam_cpas_bus_client *bus_client, uint64_t ab, uint64_t ib,
 	bool camnoc_bw)
 {
-	struct msm_bus_paths *path;
-	struct msm_bus_scale_pdata *pdata;
-	int idx = 0;
 	uint64_t min_camnoc_ib_bw = CAM_CPAS_AXI_MIN_CAMNOC_IB_BW;
+	int rc;
 
 	if (cam_min_camnoc_ib_bw > 0)
 		min_camnoc_ib_bw = (uint64_t)cam_min_camnoc_ib_bw * 1000000L;
@@ -105,28 +125,12 @@ static int cam_cpas_util_vote_bus_client_bw(
 		return -EINVAL;
 	}
 
-	if ((bus_client->num_usecases != 2) ||
-		(bus_client->num_paths != 1) ||
-		(bus_client->dyn_vote != true)) {
-		CAM_ERR(CAM_CPAS, "dynamic update not allowed %d %d %d",
-			bus_client->num_usecases, bus_client->num_paths,
-			bus_client->dyn_vote);
+	if (!bus_client->dyn_vote) {
+		CAM_ERR(CAM_CPAS, "dynamic update not allowed");
 		return -EINVAL;
 	}
 
 	mutex_lock(&bus_client->lock);
-
-	if (bus_client->curr_vote_level > 1) {
-		CAM_ERR(CAM_CPAS, "curr_vote_level %d cannot be greater than 1",
-			bus_client->curr_vote_level);
-		mutex_unlock(&bus_client->lock);
-		return -EINVAL;
-	}
-
-	idx = bus_client->curr_vote_level;
-	idx = 1 - idx;
-	bus_client->curr_vote_level = idx;
-	mutex_unlock(&bus_client->lock);
 
 	if (camnoc_bw == true) {
 		if ((ab > 0) && (ab < CAM_CPAS_AXI_MIN_CAMNOC_AB_BW))
@@ -142,80 +146,57 @@ static int cam_cpas_util_vote_bus_client_bw(
 			ib = CAM_CPAS_AXI_MIN_MNOC_IB_BW;
 	}
 
-	pdata = bus_client->pdata;
-	path = &(pdata->usecase[idx]);
-	path->vectors[0].ab = ab;
-	path->vectors[0].ib = ib;
+	CAM_DBG(CAM_CPAS, "Bus client=[%s] :ab[%llu] ib[%llu]",
+		bus_client->name, ab, ib);
 
-	CAM_DBG(CAM_CPAS, "Bus client=[%d][%s] :ab[%llu] ib[%llu], index[%d]",
-		bus_client->client_id, bus_client->name, ab, ib, idx);
-	msm_bus_scale_client_update_request(bus_client->client_id, idx);
+	rc = icc_set_bw(bus_client->icc_path, Bps_to_icc(ab), Bps_to_icc(ib));
+	if (rc)
+		CAM_ERR(CAM_CPAS, "Bus client=[%s] ab %llu ib %llu vote failed rc=%d",
+			bus_client->name, ab, ib, rc);
 
-	return 0;
+	mutex_unlock(&bus_client->lock);
+
+	return rc;
 }
 
 static int cam_cpas_util_register_bus_client(
 	struct cam_hw_soc_info *soc_info, struct device_node *dev_node,
 	struct cam_cpas_bus_client *bus_client)
 {
-	struct msm_bus_scale_pdata *pdata = NULL;
-	uint32_t client_id;
+	struct icc_path *path;
+	const char *name = NULL;
 	int rc;
 
-	pdata = msm_bus_pdata_from_node(soc_info->pdev,
-		dev_node);
-	if (!pdata) {
-		CAM_ERR(CAM_CPAS, "failed get_pdata");
-		return -EINVAL;
+	/*
+	 * Each bus client is named by its qcom,msm-bus,name, and that name
+	 * selects its path in the CPAS node's interconnect-names. Without an
+	 * interconnects property of_icc_get() returns NULL and the votes are
+	 * no-ops.
+	 */
+	rc = of_property_read_string(dev_node, "qcom,msm-bus,name", &name);
+	if (rc) {
+		CAM_ERR(CAM_CPAS, "%pOF: no qcom,msm-bus,name", dev_node);
+		return rc;
 	}
 
-	if ((pdata->num_usecases == 0) ||
-		(pdata->usecase[0].num_paths == 0)) {
-		CAM_ERR(CAM_CPAS, "usecase=%d", pdata->num_usecases);
-		rc = -EINVAL;
-		goto error;
-	}
-
-	client_id = msm_bus_scale_register_client(pdata);
-	if (!client_id) {
-		CAM_ERR(CAM_CPAS, "failed in register ahb bus client");
-		rc = -EINVAL;
-		goto error;
-	}
+	path = of_icc_get(&soc_info->pdev->dev, name);
+	if (IS_ERR(path))
+		return dev_err_probe(&soc_info->pdev->dev, PTR_ERR(path),
+			"failed to get interconnect path %s\n", name);
 
 	bus_client->dyn_vote = of_property_read_bool(dev_node,
 		"qcom,msm-bus-vector-dyn-vote");
 
-	if (bus_client->dyn_vote && (pdata->num_usecases != 2)) {
-		CAM_ERR(CAM_CPAS, "Excess or less vectors %d",
-			pdata->num_usecases);
-		rc = -EINVAL;
-		goto fail_unregister_client;
-	}
-
-	msm_bus_scale_client_update_request(client_id, 0);
-
-	bus_client->src = pdata->usecase[0].vectors[0].src;
-	bus_client->dst = pdata->usecase[0].vectors[0].dst;
-	bus_client->pdata = pdata;
-	bus_client->client_id = client_id;
-	bus_client->num_usecases = pdata->num_usecases;
-	bus_client->num_paths = pdata->usecase[0].num_paths;
+	bus_client->icc_path = path;
 	bus_client->curr_vote_level = 0;
 	bus_client->valid = true;
-	bus_client->name = pdata->name;
+	bus_client->name = name;
 	mutex_init(&bus_client->lock);
 
-	CAM_DBG(CAM_CPAS, "Bus Client=[%d][%s] : src=%d, dst=%d",
-		bus_client->client_id, bus_client->name,
-		bus_client->src, bus_client->dst);
+	CAM_DBG(CAM_CPAS, "Bus Client=[%s] dyn_vote=%d icc_path=%pK",
+		bus_client->name, bus_client->dyn_vote, bus_client->icc_path);
 
 	return 0;
-fail_unregister_client:
-	msm_bus_scale_unregister_client(bus_client->client_id);
-error:
-	return rc;
-
 }
 
 static int cam_cpas_util_unregister_bus_client(
@@ -229,7 +210,10 @@ static int cam_cpas_util_unregister_bus_client(
 	else
 		cam_cpas_util_vote_bus_client_level(bus_client, 0);
 
-	msm_bus_scale_unregister_client(bus_client->client_id);
+	if (bus_client->icc_path) {
+		icc_put(bus_client->icc_path);
+		bus_client->icc_path = NULL;
+	}
 	bus_client->valid = false;
 
 	mutex_destroy(&bus_client->lock);
@@ -279,7 +263,7 @@ static int cam_cpas_util_axi_setup(struct cam_cpas *cpas_core,
 
 	INIT_LIST_HEAD(&cpas_core->axi_ports_list_head);
 
-	axi_port_list_node = of_find_node_by_name(soc_info->pdev->dev.of_node,
+	axi_port_list_node = of_get_child_by_name(soc_info->pdev->dev.of_node,
 		"qcom,axi-port-list");
 	if (!axi_port_list_node) {
 		CAM_ERR(CAM_CPAS, "Node qcom,axi-port-list not found.");
@@ -294,7 +278,7 @@ static int cam_cpas_util_axi_setup(struct cam_cpas *cpas_core,
 			rc = -ENOMEM;
 			goto error_previous_axi_cleanup;
 		}
-		axi_port->axi_port_node = axi_port_node;
+		axi_port->axi_port_node = of_node_get(axi_port_node);
 
 		rc = of_property_read_string_index(axi_port_node,
 			"qcom,axi-port-name", 0,
@@ -305,7 +289,7 @@ static int cam_cpas_util_axi_setup(struct cam_cpas *cpas_core,
 			goto port_name_fail;
 		}
 
-		axi_port_mnoc_node = of_find_node_by_name(axi_port_node,
+		axi_port_mnoc_node = of_get_child_by_name(axi_port_node,
 			"qcom,axi-port-mnoc");
 		if (!axi_port_mnoc_node) {
 			CAM_ERR(CAM_CPAS, "Node qcom,axi-port-mnoc not found.");
@@ -320,7 +304,7 @@ static int cam_cpas_util_axi_setup(struct cam_cpas *cpas_core,
 			goto mnoc_register_fail;
 
 		if (soc_private->axi_camnoc_based) {
-			axi_port_camnoc_node = of_find_node_by_name(
+			axi_port_camnoc_node = of_get_child_by_name(
 				axi_port_node, "qcom,axi-port-camnoc");
 			if (!axi_port_camnoc_node) {
 				CAM_ERR(CAM_CPAS,
@@ -356,6 +340,7 @@ port_name_fail:
 	of_node_put(axi_port->axi_port_node);
 	kfree(axi_port);
 error_previous_axi_cleanup:
+	of_node_put(axi_port_node);
 	cam_cpas_util_axi_cleanup(cpas_core, soc_info);
 	return rc;
 }
@@ -399,7 +384,7 @@ static int cam_cpas_util_vote_default_ahb_axi(struct cam_hw_info *cpas_hw,
 		}
 
 		if (soc_private->axi_camnoc_based) {
-			cam_cpas_util_vote_bus_client_bw(
+			rc = cam_cpas_util_vote_bus_client_bw(
 				&curr_port->camnoc_bus, 0, camnoc_bw, true);
 			if (rc) {
 				CAM_ERR(CAM_CPAS,
@@ -656,9 +641,8 @@ static int cam_cpas_util_apply_client_axi_vote(
 	axi_port->consolidated_axi_vote.uncompressed_bw = camnoc_bw;
 
 	CAM_DBG(CAM_CPAS,
-		"axi[(%d, %d),(%d, %d)] : camnoc_bw[%llu], mnoc_bw[%llu]",
-		axi_port->mnoc_bus.src, axi_port->mnoc_bus.dst,
-		axi_port->camnoc_bus.src, axi_port->camnoc_bus.dst,
+		"axi[%s, %s] : camnoc_bw[%llu], mnoc_bw[%llu]",
+		axi_port->mnoc_bus.name, axi_port->camnoc_bus.name,
 		camnoc_bw, mnoc_bw);
 
 	rc = cam_cpas_util_vote_bus_client_bw(&axi_port->mnoc_bus,
@@ -818,8 +802,8 @@ static int cam_cpas_util_apply_client_ahb_vote(struct cam_hw_info *cpas_hw,
 	mutex_lock(&ahb_bus_client->lock);
 	cpas_client->ahb_level = required_level;
 
-	CAM_DBG(CAM_CPAS, "Client=[%d][%s] required level[%d], curr_level[%d]",
-		ahb_bus_client->client_id, ahb_bus_client->name,
+	CAM_DBG(CAM_CPAS, "Client=[%s] required level[%d], curr_level[%d]",
+		ahb_bus_client->name,
 		required_level, ahb_bus_client->curr_vote_level);
 
 	if (required_level == ahb_bus_client->curr_vote_level)
@@ -1493,10 +1477,7 @@ static int cam_cpas_util_get_internal_ops(struct platform_device *pdev,
 		return -EINVAL;
 	}
 
-	if (strnstr(compat_str, "camss_top", strlen(compat_str))) {
-		hw_intf->hw_type = CAM_HW_CAMSSTOP;
-		rc = cam_camsstop_get_internal_ops(internal_ops);
-	} else if (strnstr(compat_str, "cpas_top", strlen(compat_str))) {
+	if (strnstr(compat_str, "cpas_top", strlen(compat_str))) {
 		hw_intf->hw_type = CAM_HW_CPASTOP;
 		rc = cam_cpastop_get_internal_ops(internal_ops);
 	} else {
@@ -1563,7 +1544,7 @@ int cam_cpas_hw_probe(struct platform_device *pdev,
 	cpas_hw_intf->hw_ops.process_cmd = cam_cpas_hw_process_cmd;
 
 	cpas_core->work_queue = alloc_workqueue("cam-cpas",
-		WQ_SYSFS | WQ_MEM_RECLAIM | WQ_SYSFS | WQ_HIGHPRI, CAM_CPAS_INFLIGHT_WORKS);
+		WQ_PERCPU | WQ_MEM_RECLAIM | WQ_SYSFS | WQ_HIGHPRI, CAM_CPAS_INFLIGHT_WORKS);
 	if (!cpas_core->work_queue) {
 		rc = -ENOMEM;
 		goto release_mem;

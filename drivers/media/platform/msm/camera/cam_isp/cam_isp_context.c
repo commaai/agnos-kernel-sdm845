@@ -28,9 +28,6 @@
 
 static const char isp_dev_name[] = "cam-isp";
 
-static int cam_isp_context_dump_active_request(void *data, unsigned long iova,
-	uint32_t buf_info);
-
 static void __cam_isp_ctx_update_state_monitor_array(
 	struct cam_isp_context *ctx_isp,
 	enum cam_isp_state_change_trigger trigger_type,
@@ -174,7 +171,7 @@ static int __cam_isp_ctx_enqueue_init_request(
 	spin_lock_bh(&ctx->lock);
 	if (list_empty(&ctx->pending_req_list)) {
 		list_add_tail(&req->list, &ctx->pending_req_list);
-		CAM_DBG(CAM_ISP, "INIT packet added req id= %d",
+		CAM_DBG(CAM_ISP, "INIT packet added req id= %llu",
 			req->request_id);
 		goto end;
 	}
@@ -804,6 +801,21 @@ end:
 }
 
 
+static int __cam_isp_ctx_buf_done_in_sof(struct cam_isp_context *ctx_isp,
+	void *evt_data)
+{
+	if (!list_empty(&ctx_isp->base->active_req_list) ||
+		ctx_isp->active_req_cnt) {
+		CAM_ERR(CAM_ISP, "Buffer done in SOF with active requests");
+		__cam_isp_ctx_dump_state_monitor_array(ctx_isp);
+		return -EINVAL;
+	}
+
+	/* Full flush can restart output before a new request is active. */
+	return __cam_isp_ctx_handle_buf_done_in_activated_state(ctx_isp,
+		evt_data, 0);
+}
+
 static int __cam_isp_ctx_buf_done_in_applied(struct cam_isp_context *ctx_isp,
 	void *evt_data)
 {
@@ -1108,7 +1120,7 @@ static struct cam_isp_ctx_irq_ops
 			__cam_isp_ctx_reg_upd_in_sof,
 			__cam_isp_ctx_notify_sof_in_actived_state,
 			__cam_isp_ctx_notify_eof_in_actived_state,
-			NULL,
+			__cam_isp_ctx_buf_done_in_sof,
 		},
 	},
 	/* APPLIED */
@@ -1406,10 +1418,12 @@ static int __cam_isp_ctx_flush_req_in_top_state(
 	spin_unlock_bh(&ctx->lock);
 
 	if (flush_req->type == CAM_REQ_MGR_FLUSH_TYPE_ALL) {
+		/* Userspace may requeue requests whose SOF events it never received. */
 		/* if active and wait list are empty, return */
 		spin_lock_bh(&ctx->lock);
 		if ((list_empty(&ctx->wait_req_list)) &&
 			(list_empty(&ctx->active_req_list))) {
+			ctx_isp->reported_req_id = 0;
 			spin_unlock_bh(&ctx->lock);
 			CAM_DBG(CAM_ISP, "active and wait list are empty");
 			goto end;
@@ -1432,6 +1446,9 @@ static int __cam_isp_ctx_flush_req_in_top_state(
 		rc = __cam_isp_ctx_flush_req(ctx, &ctx->active_req_list,
 		flush_req);
 		ctx_isp->active_req_cnt = 0;
+		ctx_isp->reported_req_id = 0;
+		/* No request remains applied when the hardware restarts. */
+		ctx_isp->substate_activated = CAM_ISP_CTX_ACTIVATED_SOF;
 		spin_unlock_bh(&ctx->lock);
 
 		/* Start hw */
@@ -1854,7 +1871,7 @@ static struct cam_isp_ctx_irq_ops
 			__cam_isp_ctx_reg_upd_in_sof,
 			NULL,
 			NULL,
-			NULL,
+			__cam_isp_ctx_buf_done_in_sof,
 		},
 	},
 	/* APPLIED */
@@ -2386,7 +2403,7 @@ static int __cam_isp_ctx_get_dev_info_in_acquired(struct cam_context *ctx,
 	int rc = 0;
 
 	dev_info->dev_hdl = ctx->dev_hdl;
-	strlcpy(dev_info->name, CAM_ISP_DEV_NAME, sizeof(dev_info->name));
+	strscpy(dev_info->name, CAM_ISP_DEV_NAME, sizeof(dev_info->name));
 	dev_info->dev_id = CAM_REQ_MGR_DEVICE_IFE;
 	dev_info->p_delay = 1;
 	dev_info->trigger = CAM_TRIGGER_POINT_SOF;
@@ -2794,7 +2811,7 @@ static struct cam_ctx_ops
 			.flush_req = __cam_isp_ctx_flush_req_in_top_state,
 		},
 		.irq_ops = NULL,
-		.pagefault_ops = cam_isp_context_dump_active_request,
+		.pagefault_ops = cam_context_dump_active_request,
 	},
 	/* Ready */
 	{
@@ -2808,7 +2825,7 @@ static struct cam_ctx_ops
 			.flush_req = __cam_isp_ctx_flush_req_in_ready,
 		},
 		.irq_ops = NULL,
-		.pagefault_ops = cam_isp_context_dump_active_request,
+		.pagefault_ops = cam_context_dump_active_request,
 	},
 	/* Activated */
 	{
@@ -2824,54 +2841,9 @@ static struct cam_ctx_ops
 			.process_evt = __cam_isp_ctx_process_evt,
 		},
 		.irq_ops = __cam_isp_ctx_handle_irq_in_activated,
-		.pagefault_ops = cam_isp_context_dump_active_request,
+		.pagefault_ops = cam_context_dump_active_request,
 	},
 };
-
-
-static int cam_isp_context_dump_active_request(void *data, unsigned long iova,
-	uint32_t buf_info)
-{
-
-	struct cam_context *ctx = (struct cam_context *)data;
-	struct cam_ctx_request *req = NULL;
-	struct cam_ctx_request *req_temp = NULL;
-	struct cam_isp_ctx_req *req_isp  = NULL;
-	struct cam_isp_prepare_hw_update_data *hw_update_data = NULL;
-	struct cam_hw_mgr_dump_pf_data *pf_dbg_entry = NULL;
-	bool mem_found = false;
-	int rc = 0;
-
-	struct cam_isp_context *isp_ctx =
-		(struct cam_isp_context *)ctx->ctx_priv;
-
-	if (!isp_ctx) {
-		CAM_ERR(CAM_ISP, "Invalid isp ctx");
-		return -EINVAL;
-	}
-
-	CAM_INFO(CAM_ISP, "iommu fault handler for isp ctx %d state %d",
-		ctx->ctx_id, ctx->state);
-
-	list_for_each_entry_safe(req, req_temp,
-		&ctx->active_req_list, list) {
-		req_isp = (struct cam_isp_ctx_req *) req->req_priv;
-		hw_update_data = &req_isp->hw_update_data;
-		pf_dbg_entry = &(req->pf_data);
-		CAM_INFO(CAM_ISP, "req_id : %lld ", req->request_id);
-
-		rc = cam_context_dump_pf_info_to_hw(ctx, pf_dbg_entry->packet,
-			iova, buf_info, &mem_found);
-		if (rc)
-			CAM_ERR(CAM_ISP, "Failed to dump pf info");
-
-		if (mem_found)
-			CAM_ERR(CAM_ISP, "Found page fault in req %lld %d",
-				req->request_id, rc);
-	}
-
-	return rc;
-}
 
 int cam_isp_context_init(struct cam_isp_context *ctx,
 	struct cam_context *ctx_base,
@@ -2934,7 +2906,8 @@ int cam_isp_context_deinit(struct cam_isp_context *ctx)
 	if (ctx->base)
 		cam_context_deinit(ctx->base);
 
-	if (ctx->substate_activated != CAM_ISP_CTX_ACTIVATED_SOF)
+	if (ctx->substate_activated != CAM_ISP_CTX_ACTIVATED_SOF &&
+		ctx->substate_activated != CAM_ISP_CTX_ACTIVATED_HALT)
 		CAM_ERR(CAM_ISP, "ISP context substate is invalid");
 
 	memset(ctx, 0, sizeof(*ctx));

@@ -58,8 +58,8 @@ int cam_cci_init(struct v4l2_subdev *sd,
 			for (i = 0; i < NUM_QUEUES; i++)
 				reinit_completion(
 				&cci_dev->cci_master_info[master].report_q[i]);
-			/* Set reset pending flag to TRUE */
-			cci_dev->cci_master_info[master].reset_pending = TRUE;
+			/* Set reset pending flag */
+			cci_dev->cci_master_info[master].reset_pending = true;
 			/* Set proper mask to RESET CMD address */
 			if (master == MASTER_0)
 				cam_io_w_mb(CCI_M0_RESET_RMSK,
@@ -100,7 +100,7 @@ int cam_cci_init(struct v4l2_subdev *sd,
 	rc = cam_soc_util_enable_platform_resource(soc_info, true,
 		CAM_LOWSVS_VOTE, true);
 	if (rc < 0) {
-		CAM_DBG(CAM_CCI, "request platform resources failed");
+		CAM_ERR(CAM_CCI, "request platform resources failed rc=%d", rc);
 		goto platform_enable_failed;
 	}
 
@@ -127,7 +127,7 @@ int cam_cci_init(struct v4l2_subdev *sd,
 		}
 	}
 
-	cci_dev->cci_master_info[MASTER_0].reset_pending = TRUE;
+	cci_dev->cci_master_info[MASTER_0].reset_pending = true;
 	cam_io_w_mb(CCI_RESET_CMD_RMSK, base +
 			CCI_RESET_CMD_ADDR);
 	cam_io_w_mb(0x1, base + CCI_RESET_CMD_ADDR);
@@ -186,7 +186,12 @@ void cam_cci_soc_remove(struct platform_device *pdev,
 	struct cci_device *cci_dev)
 {
 	struct cam_hw_soc_info *soc_info = &cci_dev->soc_info;
+	int i;
 
+	of_platform_depopulate(&pdev->dev);
+	for (i = 0; i < MASTER_MAX; i++)
+		if (cci_dev->write_wq[i])
+			destroy_workqueue(cci_dev->write_wq[i]);
 	cam_soc_util_release_platform_resource(soc_info);
 }
 
@@ -241,16 +246,16 @@ static void cam_cci_init_clk_params(struct cci_device *cci_dev)
 	for (count = 0; count < I2C_MAX_MODES; count++) {
 
 		if (count == I2C_STANDARD_MODE)
-			src_node = of_find_node_by_name(of_node,
+			src_node = of_get_child_by_name(of_node,
 				"qcom,i2c_standard_mode");
 		else if (count == I2C_FAST_MODE)
-			src_node = of_find_node_by_name(of_node,
+			src_node = of_get_child_by_name(of_node,
 				"qcom,i2c_fast_mode");
 		else if (count == I2C_FAST_PLUS_MODE)
-			src_node = of_find_node_by_name(of_node,
+			src_node = of_get_child_by_name(of_node,
 				"qcom,i2c_fast_plus_mode");
 		else
-			src_node = of_find_node_by_name(of_node,
+			src_node = of_get_child_by_name(of_node,
 				"qcom,i2c_custom_mode");
 
 		rc = of_property_read_u32(src_node, "hw-thigh", &val);
@@ -341,7 +346,7 @@ int cam_cci_parse_dt_info(struct platform_device *pdev,
 	rc = cam_soc_util_get_dt_properties(soc_info);
 	if (rc < 0) {
 		CAM_ERR(CAM_CCI, "Parsing DT data failed:%d", rc);
-		return -EINVAL;
+		return rc;
 	}
 
 	new_cci_dev->ref_count = 0;
@@ -350,7 +355,7 @@ int cam_cci_parse_dt_info(struct platform_device *pdev,
 		cam_cci_irq, new_cci_dev);
 	if (rc < 0) {
 		CAM_ERR(CAM_CCI, "requesting platform resources failed:%d", rc);
-		return -EINVAL;
+		return rc;
 	}
 	new_cci_dev->v4l2_dev_str.pdev = pdev;
 	cam_cci_init_cci_params(new_cci_dev);

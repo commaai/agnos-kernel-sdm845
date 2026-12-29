@@ -14,7 +14,6 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/module.h>
-#include <linux/ion.h>
 #include <linux/iommu.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
@@ -55,7 +54,7 @@ static enum cam_cdm_id cam_hw_cdm_get_id_by_name(char *name)
 	return CAM_CDM_MAX;
 }
 
-int cam_hw_cdm_bl_fifo_pending_bl_rb(struct cam_hw_info *cdm_hw,
+static int cam_hw_cdm_bl_fifo_pending_bl_rb(struct cam_hw_info *cdm_hw,
 	uint32_t *pending_bl)
 {
 	int rc = 0;
@@ -124,69 +123,14 @@ static int cam_hw_cdm_enable_core(struct cam_hw_info *cdm_hw, bool enable)
 	return rc;
 }
 
-int cam_hw_cdm_enable_core_dbg(struct cam_hw_info *cdm_hw)
-{
-	int rc = 0;
-
-	if (cam_cdm_write_hw_reg(cdm_hw, CDM_DBG_CORE_DBUG, 0x10100)) {
-		CAM_ERR(CAM_CDM, "Failed to Write CDM HW core debug");
-		rc = -EIO;
-	}
-
-	return rc;
-}
-
-int cam_hw_cdm_disable_core_dbg(struct cam_hw_info *cdm_hw)
-{
-	int rc = 0;
-
-	if (cam_cdm_write_hw_reg(cdm_hw, CDM_DBG_CORE_DBUG, 0)) {
-		CAM_ERR(CAM_CDM, "Failed to Write CDM HW core debug");
-		rc = -EIO;
-	}
-
-	return rc;
-}
-
-void cam_hw_cdm_dump_scratch_registors(struct cam_hw_info *cdm_hw)
-{
-	uint32_t dump_reg = 0;
-
-	cam_cdm_read_hw_reg(cdm_hw, CDM_CFG_CORE_EN, &dump_reg);
-	CAM_ERR(CAM_CDM, "dump core en=%x", dump_reg);
-
-	cam_cdm_read_hw_reg(cdm_hw, CDM_DBG_SCRATCH_0_REG, &dump_reg);
-	CAM_ERR(CAM_CDM, "dump scratch0=%x", dump_reg);
-
-	cam_cdm_read_hw_reg(cdm_hw, CDM_DBG_SCRATCH_1_REG, &dump_reg);
-	CAM_ERR(CAM_CDM, "dump scratch1=%x", dump_reg);
-
-	cam_cdm_read_hw_reg(cdm_hw, CDM_DBG_SCRATCH_2_REG, &dump_reg);
-	CAM_ERR(CAM_CDM, "dump scratch2=%x", dump_reg);
-
-	cam_cdm_read_hw_reg(cdm_hw, CDM_DBG_SCRATCH_3_REG, &dump_reg);
-	CAM_ERR(CAM_CDM, "dump scratch3=%x", dump_reg);
-
-	cam_cdm_read_hw_reg(cdm_hw, CDM_DBG_SCRATCH_4_REG, &dump_reg);
-	CAM_ERR(CAM_CDM, "dump scratch4=%x", dump_reg);
-
-	cam_cdm_read_hw_reg(cdm_hw, CDM_DBG_SCRATCH_5_REG, &dump_reg);
-	CAM_ERR(CAM_CDM, "dump scratch5=%x", dump_reg);
-
-	cam_cdm_read_hw_reg(cdm_hw, CDM_DBG_SCRATCH_6_REG, &dump_reg);
-	CAM_ERR(CAM_CDM, "dump scratch6=%x", dump_reg);
-
-	cam_cdm_read_hw_reg(cdm_hw, CDM_DBG_SCRATCH_7_REG, &dump_reg);
-	CAM_ERR(CAM_CDM, "dump scratch7=%x", dump_reg);
-
-}
-
-void cam_hw_cdm_dump_core_debug_registers(
+static void cam_hw_cdm_dump_core_debug_registers(
 	struct cam_hw_info *cdm_hw)
 {
 	uint32_t dump_reg, core_dbg, loop_cnt;
 
 	mutex_lock(&cdm_hw->hw_mutex);
+	if (cdm_hw->hw_state != CAM_HW_STATE_POWER_UP)
+		goto unlock;
 	cam_cdm_read_hw_reg(cdm_hw, CDM_CFG_CORE_EN, &dump_reg);
 	CAM_ERR(CAM_CDM, "CDM HW core status=%x", dump_reg);
 	/* First pause CDM, If it fails still proceed to dump debug info */
@@ -250,11 +194,12 @@ void cam_hw_cdm_dump_core_debug_registers(
 
 	/* Enable CDM back */
 	cam_hw_cdm_enable_core(cdm_hw, true);
+unlock:
 	mutex_unlock(&cdm_hw->hw_mutex);
 
 }
 
-int cam_hw_cdm_wait_for_bl_fifo(struct cam_hw_info *cdm_hw,
+static int cam_hw_cdm_wait_for_bl_fifo(struct cam_hw_info *cdm_hw,
 	uint32_t bl_count)
 {
 	uint32_t pending_bl = 0;
@@ -315,7 +260,7 @@ int cam_hw_cdm_wait_for_bl_fifo(struct cam_hw_info *cdm_hw,
 	return rc;
 }
 
-bool cam_hw_cdm_bl_write(struct cam_hw_info *cdm_hw, uint32_t src,
+static bool cam_hw_cdm_bl_write(struct cam_hw_info *cdm_hw, uint32_t src,
 	uint32_t len, uint32_t tag)
 {
 	if (cam_cdm_write_hw_reg(cdm_hw, CDM_BL_FIFO_BASE_REG, src)) {
@@ -330,7 +275,7 @@ bool cam_hw_cdm_bl_write(struct cam_hw_info *cdm_hw, uint32_t src,
 	return false;
 }
 
-bool cam_hw_cdm_commit_bl_write(struct cam_hw_info *cdm_hw)
+static bool cam_hw_cdm_commit_bl_write(struct cam_hw_info *cdm_hw)
 {
 	if (cam_cdm_write_hw_reg(cdm_hw, CDM_BL_FIFO_STORE_REG, 1)) {
 		CAM_ERR(CAM_CDM, "Failed to write CDM commit BL");
@@ -339,7 +284,7 @@ bool cam_hw_cdm_commit_bl_write(struct cam_hw_info *cdm_hw)
 	return false;
 }
 
-int cam_hw_cdm_submit_gen_irq(struct cam_hw_info *cdm_hw,
+static int cam_hw_cdm_submit_gen_irq(struct cam_hw_info *cdm_hw,
 	struct cam_cdm_hw_intf_cmd_submit_bl *req)
 {
 	struct cam_cdm_bl_cb_request_entry *node = NULL;
@@ -352,14 +297,14 @@ int cam_hw_cdm_submit_gen_irq(struct cam_hw_info *cdm_hw,
 		rc = -EINVAL;
 		goto end;
 	}
-	CAM_DBG(CAM_CDM, "CDM write BL last cmd tag=%x total=%d cookie=%d",
+	CAM_DBG(CAM_CDM, "CDM write BL last cmd tag=%x total=%d cookie=%llu",
 		core->bl_tag, req->data->cmd_arrary_count, req->data->cookie);
 	// remove the last node which is the same core->bl_tag
 	node = cam_cdm_find_request_by_bl_tag(core->bl_tag,
 			&core->bl_request_list);
 	if (node) {
 		CAM_ERR(CAM_CDM, "cdm test remove bl tag %d old ctx %p"
-			" cookie %d new ctx %p cookie %d",
+			" cookie %d new ctx %p cookie %llu",
 			core->bl_tag, node->userdata, node->cookie,
 			req->data->userdata, req->data->cookie);
 		list_del_init(&node->entry);
@@ -650,8 +595,11 @@ static void cam_hw_cdm_iommu_fault_handler(struct iommu_domain *domain,
 		cam_hw_cdm_dump_core_debug_registers(cdm_hw);
 		CAM_ERR_RATE_LIMIT(CAM_CDM, "Page fault iova addr %pK\n",
 			(void *)iova);
+		/* a client may be released meanwhile */
+		mutex_lock(&cdm_hw->hw_mutex);
 		cam_cdm_notify_clients(cdm_hw, CAM_CDM_CB_STATUS_PAGEFAULT,
 			(void *)iova);
+		mutex_unlock(&cdm_hw->hw_mutex);
 		atomic_dec(&core->error);
 	} else {
 		CAM_ERR(CAM_CDM, "Invalid token");
@@ -659,7 +607,7 @@ static void cam_hw_cdm_iommu_fault_handler(struct iommu_domain *domain,
 
 }
 
-irqreturn_t cam_hw_cdm_irq(int irq_num, void *data)
+static irqreturn_t cam_hw_cdm_irq(int irq_num, void *data)
 {
 	struct cam_hw_info *cdm_hw = data;
 	struct cam_cdm *cdm_core = cdm_hw->core_info;
@@ -841,7 +789,7 @@ int cam_hw_cdm_deinit(void *hw_priv,
 	return rc;
 }
 
-int cam_hw_cdm_probe(struct platform_device *pdev)
+static int cam_hw_cdm_probe(struct platform_device *pdev)
 {
 	int rc;
 	struct cam_hw_info *cdm_hw = NULL;
@@ -935,7 +883,7 @@ int cam_hw_cdm_probe(struct platform_device *pdev)
 	cdm_core->iommu_hdl.secure = -1;
 
 	cdm_core->work_queue = alloc_workqueue(cdm_core->name,
-		WQ_MEM_RECLAIM | WQ_SYSFS | WQ_HIGHPRI,
+		WQ_PERCPU | WQ_MEM_RECLAIM | WQ_SYSFS | WQ_HIGHPRI,
 		CAM_CDM_INFLIGHT_WORKS);
 
 	rc = cam_soc_util_request_platform_resource(&cdm_hw->soc_info,
@@ -949,7 +897,7 @@ int cam_hw_cdm_probe(struct platform_device *pdev)
 	cpas_parms.cell_index = cdm_hw->soc_info.index;
 	cpas_parms.dev = &pdev->dev;
 	cpas_parms.userdata = cdm_hw_intf;
-	strlcpy(cpas_parms.identifier, "cpas-cdm", CAM_HW_IDENTIFIER_LENGTH);
+	strscpy(cpas_parms.identifier, "cpas-cdm", CAM_HW_IDENTIFIER_LENGTH);
 	rc = cam_cpas_register_client(&cpas_parms);
 	if (rc) {
 		CAM_ERR(CAM_CDM, "Virtual CDM CPAS registration failed");
@@ -1064,7 +1012,7 @@ release_mem:
 	return rc;
 }
 
-int cam_hw_cdm_remove(struct platform_device *pdev)
+static void cam_hw_cdm_remove(struct platform_device *pdev)
 {
 	int rc = -EBUSY;
 	struct cam_hw_info *cdm_hw = NULL;
@@ -1074,7 +1022,7 @@ int cam_hw_cdm_remove(struct platform_device *pdev)
 	cdm_hw_intf = platform_get_drvdata(pdev);
 	if (!cdm_hw_intf) {
 		CAM_ERR(CAM_CDM, "Failed to get dev private data");
-		return rc;
+		return;
 	}
 
 	cdm_hw = cdm_hw_intf->hw_priv;
@@ -1082,7 +1030,7 @@ int cam_hw_cdm_remove(struct platform_device *pdev)
 		CAM_ERR(CAM_CDM,
 			"Failed to get hw private data for type=%d idx=%d",
 			cdm_hw_intf->hw_type, cdm_hw_intf->hw_idx);
-		return rc;
+		return;
 	}
 
 	cdm_core = cdm_hw->core_info;
@@ -1090,26 +1038,31 @@ int cam_hw_cdm_remove(struct platform_device *pdev)
 		CAM_ERR(CAM_CDM,
 			"Failed to get hw core data for type=%d idx=%d",
 			cdm_hw_intf->hw_type, cdm_hw_intf->hw_idx);
-		return rc;
+		return;
 	}
 
 	if (cdm_hw->open_count != 0) {
 		CAM_ERR(CAM_CDM, "Hw open count invalid type=%d idx=%d cnt=%d",
 			cdm_hw_intf->hw_type, cdm_hw_intf->hw_idx,
 			cdm_hw->open_count);
-		return rc;
+		return;
 	}
 
-	rc = cam_hw_cdm_deinit(cdm_hw, NULL, 0);
-	if (rc) {
-		CAM_ERR(CAM_CDM, "Deinit failed for hw");
-		return rc;
+	if (cdm_hw->hw_state == CAM_HW_STATE_POWER_UP) {
+		rc = cam_hw_cdm_deinit(cdm_hw, NULL, 0);
+		if (rc) {
+			CAM_ERR(CAM_CDM, "Deinit failed for hw");
+			return;
+		}
 	}
+
+	cam_cdm_intf_deregister_hw_cdm(cdm_hw_intf,
+		cdm_hw->soc_info.soc_private, CAM_HW_CDM, cdm_core->index);
 
 	rc = cam_cpas_unregister_client(cdm_core->cpas_handle);
 	if (rc) {
 		CAM_ERR(CAM_CDM, "CPAS unregister failed");
-		return rc;
+		return;
 	}
 
 	if (cam_soc_util_release_platform_resource(&cdm_hw->soc_info))
@@ -1118,18 +1071,16 @@ int cam_hw_cdm_remove(struct platform_device *pdev)
 	flush_workqueue(cdm_core->work_queue);
 	destroy_workqueue(cdm_core->work_queue);
 
-	if (cam_smmu_destroy_handle(cdm_core->iommu_hdl.non_secure))
-		CAM_ERR(CAM_CDM, "Release iommu secure hdl failed");
 	cam_smmu_unset_client_page_fault_handler(
 		cdm_core->iommu_hdl.non_secure, cdm_hw);
+	if (cam_smmu_destroy_handle(cdm_core->iommu_hdl.non_secure))
+		CAM_ERR(CAM_CDM, "Release iommu secure hdl failed");
 
 	mutex_destroy(&cdm_hw->hw_mutex);
 	kfree(cdm_hw->soc_info.soc_private);
 	kfree(cdm_hw_intf);
 	kfree(cdm_hw->core_info);
 	kfree(cdm_hw);
-
-	return 0;
 }
 
 static struct platform_driver cam_hw_cdm_driver = {
@@ -1143,17 +1094,15 @@ static struct platform_driver cam_hw_cdm_driver = {
 	},
 };
 
-static int __init cam_hw_cdm_init_module(void)
+int cam_hw_cdm_init_module(void)
 {
 	return platform_driver_register(&cam_hw_cdm_driver);
 }
 
-static void __exit cam_hw_cdm_exit_module(void)
+void cam_hw_cdm_exit_module(void)
 {
 	platform_driver_unregister(&cam_hw_cdm_driver);
 }
 
-module_init(cam_hw_cdm_init_module);
-module_exit(cam_hw_cdm_exit_module);
 MODULE_DESCRIPTION("MSM Camera HW CDM driver");
 MODULE_LICENSE("GPL v2");

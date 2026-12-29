@@ -14,7 +14,6 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/module.h>
-#include <linux/ion.h>
 #include <linux/iommu.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
@@ -288,7 +287,7 @@ int cam_virtual_cdm_probe(struct platform_device *pdev)
 	memcpy(cdm_core->name, CAM_CDM_VIRTUAL_NAME,
 		sizeof(CAM_CDM_VIRTUAL_NAME));
 	cdm_core->work_queue = alloc_workqueue(cdm_core->name,
-		WQ_MEM_RECLAIM | WQ_SYSFS | WQ_HIGHPRI,
+		WQ_PERCPU | WQ_MEM_RECLAIM | WQ_SYSFS | WQ_HIGHPRI,
 		CAM_CDM_INFLIGHT_WORKS);
 	cdm_core->ops = NULL;
 
@@ -296,7 +295,7 @@ int cam_virtual_cdm_probe(struct platform_device *pdev)
 	cpas_parms.cell_index = cdm_hw->soc_info.index;
 	cpas_parms.dev = &pdev->dev;
 	cpas_parms.userdata = cdm_hw_intf;
-	strlcpy(cpas_parms.identifier, "cam-cdm-intf",
+	strscpy(cpas_parms.identifier, "cam-cdm-intf",
 		CAM_HW_IDENTIFIER_LENGTH);
 	rc = cam_cpas_register_client(&cpas_parms);
 	if (rc) {

@@ -29,9 +29,7 @@
  */
 struct camera_io_master {
 	int master_type;
-	struct i2c_client *client;
 	struct cam_sensor_cci_client *cci_client;
-	struct cam_sensor_spi_client *spi_client;
 };
 
 /**
@@ -117,5 +115,4 @@ int32_t camera_io_dev_poll(struct camera_io_master *io_master_info,
 	uint32_t delay_ms);
 
 #include "cam_sensor_i2c.h"
-#include "cam_sensor_spi.h"
 #endif /* _CAM_SENSOR_IO_H_ */

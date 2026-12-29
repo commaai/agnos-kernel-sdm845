@@ -142,10 +142,23 @@ struct cam_irq_bh_api {
  * @return:             0: Success
  *                      Negative: Failure
  */
-int cam_irq_controller_init(const char       *name,
+int __cam_irq_controller_init(const char     *name,
 	void __iomem                         *mem_base,
 	struct cam_irq_controller_reg_info   *register_info,
-	void                                **irq_controller);
+	void                                **irq_controller,
+	struct lock_class_key                *key);
+
+/*
+ * The VFE controller calls the bus controller's handler with its lock held,
+ * so give each caller its own lock class.
+ */
+#define cam_irq_controller_init(name, mem_base, register_info, irq_controller) \
+({									\
+	static struct lock_class_key __key;				\
+									\
+	__cam_irq_controller_init(name, mem_base, register_info,	\
+		irq_controller, &__key);				\
+})
 
 /*
  * cam_irq_controller_subscribe_irq()

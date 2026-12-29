@@ -71,7 +71,7 @@ static long cam_sensor_init_subdev_do_ioctl(struct v4l2_subdev *sd,
 		rc = cam_sensor_subdev_ioctl(sd, cmd, &cmd_data);
 		if (rc < 0)
 			CAM_ERR(CAM_SENSOR, "cam_sensor_subdev_ioctl failed");
-			break;
+		break;
 	default:
 		CAM_ERR(CAM_SENSOR, "Invalid compat ioctl cmd_type: %d", cmd);
 		rc = -EINVAL;
@@ -115,7 +115,7 @@ static int cam_sensor_init_subdev_params(struct cam_sensor_ctrl_t *s_ctrl)
 		&cam_sensor_internal_ops;
 	s_ctrl->v4l2_dev_str.ops =
 		&cam_sensor_subdev_ops;
-	strlcpy(s_ctrl->device_name, CAMX_SENSOR_DEV_NAME,
+	strscpy(s_ctrl->device_name, CAMX_SENSOR_DEV_NAME,
 		sizeof(s_ctrl->device_name));
 	s_ctrl->v4l2_dev_str.name =
 		s_ctrl->device_name;
@@ -132,81 +132,7 @@ static int cam_sensor_init_subdev_params(struct cam_sensor_ctrl_t *s_ctrl)
 	return rc;
 }
 
-static int32_t cam_sensor_driver_i2c_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
-{
-	int32_t rc = 0;
-	int i = 0;
-	struct cam_sensor_ctrl_t *s_ctrl = NULL;
-	struct cam_hw_soc_info   *soc_info = NULL;
-
-	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
-		CAM_ERR(CAM_SENSOR,
-			"%s :i2c_check_functionality failed", client->name);
-		return -EFAULT;
-	}
-
-	/* Create sensor control structure */
-	s_ctrl = kzalloc(sizeof(*s_ctrl), GFP_KERNEL);
-	if (!s_ctrl)
-		return -ENOMEM;
-
-	i2c_set_clientdata(client, s_ctrl);
-
-	s_ctrl->io_master_info.client = client;
-	soc_info = &s_ctrl->soc_info;
-	soc_info->dev = &client->dev;
-	soc_info->dev_name = client->name;
-
-	/* Initialize sensor device type */
-	s_ctrl->of_node = client->dev.of_node;
-	s_ctrl->io_master_info.master_type = I2C_MASTER;
-	s_ctrl->is_probe_succeed = 0;
-
-	rc = cam_sensor_parse_dt(s_ctrl);
-	if (rc < 0) {
-		CAM_ERR(CAM_SENSOR, "cam_sensor_parse_dt rc %d", rc);
-		goto free_s_ctrl;
-	}
-
-	rc = cam_sensor_init_subdev_params(s_ctrl);
-	if (rc)
-		goto free_s_ctrl;
-
-	s_ctrl->i2c_data.per_frame =
-		(struct i2c_settings_array *)
-		kzalloc(sizeof(struct i2c_settings_array) *
-		MAX_PER_FRAME_ARRAY, GFP_KERNEL);
-	if (s_ctrl->i2c_data.per_frame == NULL) {
-		rc = -ENOMEM;
-		goto unreg_subdev;
-	}
-
-	INIT_LIST_HEAD(&(s_ctrl->i2c_data.init_settings.list_head));
-	INIT_LIST_HEAD(&(s_ctrl->i2c_data.config_settings.list_head));
-	INIT_LIST_HEAD(&(s_ctrl->i2c_data.streamon_settings.list_head));
-	INIT_LIST_HEAD(&(s_ctrl->i2c_data.streamoff_settings.list_head));
-
-	for (i = 0; i < MAX_PER_FRAME_ARRAY; i++)
-		INIT_LIST_HEAD(&(s_ctrl->i2c_data.per_frame[i].list_head));
-
-	s_ctrl->bridge_intf.device_hdl = -1;
-	s_ctrl->bridge_intf.ops.get_dev_info = cam_sensor_publish_dev_info;
-	s_ctrl->bridge_intf.ops.link_setup = cam_sensor_establish_link;
-	s_ctrl->bridge_intf.ops.apply_req = cam_sensor_apply_request;
-	s_ctrl->bridge_intf.ops.flush_req = cam_sensor_flush_request;
-
-	s_ctrl->sensordata->power_info.dev = soc_info->dev;
-	v4l2_set_subdevdata(&(s_ctrl->v4l2_dev_str.sd), s_ctrl);
-	return rc;
-unreg_subdev:
-	cam_unregister_subdev(&(s_ctrl->v4l2_dev_str));
-free_s_ctrl:
-	kfree(s_ctrl);
-	return rc;
-}
-
-static int cam_sensor_platform_remove(struct platform_device *pdev)
+static void cam_sensor_platform_remove(struct platform_device *pdev)
 {
 	int                        i;
 	struct cam_sensor_ctrl_t  *s_ctrl;
@@ -215,38 +141,16 @@ static int cam_sensor_platform_remove(struct platform_device *pdev)
 	s_ctrl = platform_get_drvdata(pdev);
 	if (!s_ctrl) {
 		CAM_ERR(CAM_SENSOR, "sensor device is NULL");
-		return 0;
+		return;
 	}
 
 	soc_info = &s_ctrl->soc_info;
+	cam_unregister_subdev(&s_ctrl->v4l2_dev_str);
 	for (i = 0; i < soc_info->num_clk; i++)
 		devm_clk_put(soc_info->dev, soc_info->clk[i]);
 
 	kfree(s_ctrl->i2c_data.per_frame);
 	devm_kfree(&pdev->dev, s_ctrl);
-
-	return 0;
-}
-
-static int cam_sensor_driver_i2c_remove(struct i2c_client *client)
-{
-	int                        i;
-	struct cam_sensor_ctrl_t  *s_ctrl = i2c_get_clientdata(client);
-	struct cam_hw_soc_info    *soc_info;
-
-	if (!s_ctrl) {
-		CAM_ERR(CAM_SENSOR, "sensor device is NULL");
-		return 0;
-	}
-
-	soc_info = &s_ctrl->soc_info;
-	for (i = 0; i < soc_info->num_clk; i++)
-		devm_clk_put(soc_info->dev, soc_info->clk[i]);
-
-	kfree(s_ctrl->i2c_data.per_frame);
-	kfree(s_ctrl);
-
-	return 0;
 }
 
 static const struct of_device_id cam_sensor_driver_dt_match[] = {
@@ -343,21 +247,7 @@ static struct platform_driver cam_sensor_platform_driver = {
 	.remove = cam_sensor_platform_remove,
 };
 
-static const struct i2c_device_id i2c_id[] = {
-	{SENSOR_DRIVER_I2C, (kernel_ulong_t)NULL},
-	{ }
-};
-
-static struct i2c_driver cam_sensor_driver_i2c = {
-	.id_table = i2c_id,
-	.probe = cam_sensor_driver_i2c_probe,
-	.remove = cam_sensor_driver_i2c_remove,
-	.driver = {
-		.name = SENSOR_DRIVER_I2C,
-	},
-};
-
-static int __init cam_sensor_driver_init(void)
+int cam_sensor_driver_init(void)
 {
 	int32_t rc = 0;
 
@@ -368,20 +258,13 @@ static int __init cam_sensor_driver_init(void)
 		return rc;
 	}
 
-	rc = i2c_add_driver(&cam_sensor_driver_i2c);
-	if (rc)
-		CAM_ERR(CAM_SENSOR, "i2c_add_driver failed rc = %d", rc);
-
 	return rc;
 }
 
-static void __exit cam_sensor_driver_exit(void)
+void cam_sensor_driver_exit(void)
 {
 	platform_driver_unregister(&cam_sensor_platform_driver);
-	i2c_del_driver(&cam_sensor_driver_i2c);
 }
 
-module_init(cam_sensor_driver_init);
-module_exit(cam_sensor_driver_exit);
 MODULE_DESCRIPTION("cam_sensor_driver");
 MODULE_LICENSE("GPL v2");

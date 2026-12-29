@@ -14,8 +14,10 @@
 #include <linux/clk.h>
 #include <linux/slab.h>
 #include <linux/gpio.h>
-#include <linux/of_gpio.h>
-#include <soc/qcom/socinfo.h>
+#include <linux/gpio/driver.h>
+#include <linux/pinctrl/consumer.h>
+#include <linux/pm_opp.h>
+#include "cam_compat_qcom.h"
 #include "cam_soc_util.h"
 #include "cam_debug_util.h"
 #include <linux/nvmem-consumer.h>
@@ -219,21 +221,20 @@ static int cam_soc_util_create_clk_lvl_debugfs(
 	strlcat(debugfs_dir_name, "clk_dir_", sizeof(debugfs_dir_name));
 	strlcat(debugfs_dir_name, soc_info->dev_name, sizeof(debugfs_dir_name));
 
-	dentry = soc_info->dentry;
 	dentry = debugfs_create_dir(debugfs_dir_name, NULL);
-	if (!dentry) {
+	if (IS_ERR_OR_NULL(dentry)) {
 		CAM_ERR(CAM_UTIL, "failed to create debug directory");
 		return -ENOMEM;
 	}
 
-	if (!debugfs_create_file("clk_lvl_options", 0444,
-		dentry, soc_info, &cam_soc_util_clk_lvl_options)) {
+	if (IS_ERR_OR_NULL(debugfs_create_file("clk_lvl_options", 0444,
+		dentry, soc_info, &cam_soc_util_clk_lvl_options))) {
 		CAM_ERR(CAM_UTIL, "failed to create clk_lvl_options");
 		goto err;
 	}
 
-	if (!debugfs_create_file("clk_lvl_control", 0644,
-		dentry, soc_info, &cam_soc_util_clk_lvl_control)) {
+	if (IS_ERR_OR_NULL(debugfs_create_file("clk_lvl_control", 0644,
+		dentry, soc_info, &cam_soc_util_clk_lvl_control))) {
 		CAM_ERR(CAM_UTIL, "failed to create clk_lvl_control");
 		goto err;
 	}
@@ -241,6 +242,7 @@ static int cam_soc_util_create_clk_lvl_debugfs(
 	CAM_DBG(CAM_UTIL, "clk lvl debugfs for %s successfully created",
 		soc_info->dev_name);
 
+	soc_info->dentry = dentry;
 	return 0;
 
 err:
@@ -355,7 +357,7 @@ int cam_soc_util_irq_enable(struct cam_hw_soc_info *soc_info)
 		return -ENODEV;
 	}
 
-	enable_irq(soc_info->irq_line->start);
+	enable_irq(soc_info->irq_line);
 
 	return 0;
 }
@@ -372,7 +374,7 @@ int cam_soc_util_irq_disable(struct cam_hw_soc_info *soc_info)
 		return -ENODEV;
 	}
 
-	disable_irq(soc_info->irq_line->start);
+	disable_irq(soc_info->irq_line);
 
 	return 0;
 }
@@ -456,29 +458,37 @@ static int cam_soc_util_set_clk_rate(struct clk *clk, const char *clk_name,
 	return rc;
 }
 
+/*
+ * Set the rate of clock @idx of a device. With an OPP table, the source
+ * clock goes through the OPP core, which also votes the CX corner that the
+ * rate requires (the table's required-opps).
+ */
+static int cam_soc_util_set_soc_clk_rate(struct cam_hw_soc_info *soc_info,
+	int idx, int32_t clk_rate)
+{
+	if (soc_info->opp_token && idx == soc_info->src_clk_idx && clk_rate > 0)
+		return dev_pm_opp_set_rate(soc_info->dev, clk_rate);
+
+	return cam_soc_util_set_clk_rate(soc_info->clk[idx],
+		soc_info->clk_name[idx], clk_rate);
+}
+
 int cam_soc_util_set_src_clk_rate(struct cam_hw_soc_info *soc_info,
 	int32_t clk_rate)
 {
-	int32_t src_clk_idx;
-	struct clk *clk = NULL;
-
 	if (!soc_info || (soc_info->src_clk_idx < 0))
 		return -EINVAL;
 
 	if (soc_info->clk_level_override && clk_rate)
 		clk_rate = soc_info->clk_level_override;
 
-	src_clk_idx = soc_info->src_clk_idx;
-	clk = soc_info->clk[src_clk_idx];
-
-	return cam_soc_util_set_clk_rate(clk,
-		soc_info->clk_name[src_clk_idx], clk_rate);
-
+	return cam_soc_util_set_soc_clk_rate(soc_info, soc_info->src_clk_idx,
+		clk_rate);
 }
 
 int cam_soc_util_clk_put(struct clk **clk)
 {
-	if (!(*clk)) {
+	if (!clk || IS_ERR_OR_NULL(*clk)) {
 		CAM_ERR(CAM_UTIL, "Invalid params clk");
 		return -EINVAL;
 	}
@@ -624,11 +634,17 @@ int cam_soc_util_clk_enable_default(struct cam_hw_soc_info *soc_info,
 		return rc;
 
 	for (i = 0; i < soc_info->num_clk; i++) {
-		rc = cam_soc_util_clk_enable(soc_info->clk[i],
-			soc_info->clk_name[i],
+		rc = cam_soc_util_set_soc_clk_rate(soc_info, i,
 			soc_info->clk_rate[apply_level][i]);
 		if (rc)
 			goto clk_disable;
+
+		rc = clk_prepare_enable(soc_info->clk[i]);
+		if (rc) {
+			CAM_ERR(CAM_UTIL, "enable failed for %s: rc(%d)",
+				soc_info->clk_name[i], rc);
+			goto clk_disable;
+		}
 	}
 
 	return rc;
@@ -638,6 +654,8 @@ clk_disable:
 		cam_soc_util_clk_disable(soc_info->clk[i],
 			soc_info->clk_name[i]);
 	}
+	if (soc_info->opp_token)
+		dev_pm_opp_set_rate(soc_info->dev, 0);
 
 	return rc;
 }
@@ -662,6 +680,10 @@ void cam_soc_util_clk_disable_default(struct cam_hw_soc_info *soc_info)
 	for (i = soc_info->num_clk - 1; i >= 0; i--)
 		cam_soc_util_clk_disable(soc_info->clk[i],
 			soc_info->clk_name[i]);
+
+	/* Drop the CX corner vote along with the clocks */
+	if (soc_info->opp_token)
+		dev_pm_opp_set_rate(soc_info->dev, 0);
 }
 
 /**
@@ -842,8 +864,7 @@ int cam_soc_util_set_clk_rate_level(struct cam_hw_soc_info *soc_info,
 		return rc;
 
 	for (i = 0; i < soc_info->num_clk; i++) {
-		rc = cam_soc_util_set_clk_rate(soc_info->clk[i],
-			soc_info->clk_name[i],
+		rc = cam_soc_util_set_soc_clk_rate(soc_info, i,
 			soc_info->clk_rate[apply_level][i]);
 		if (rc)
 			break;
@@ -873,7 +894,7 @@ static int cam_soc_util_get_dt_gpio_req_tbl(struct device_node *of_node,
 	if (!val_array)
 		return -ENOMEM;
 
-	gconf->cam_gpio_req_tbl = kcalloc(count, sizeof(struct gpio),
+	gconf->cam_gpio_req_tbl = kcalloc(count, sizeof(struct cam_gpio),
 		GFP_KERNEL);
 	if (!gconf->cam_gpio_req_tbl) {
 		rc = -ENOMEM;
@@ -938,6 +959,45 @@ free_val_array:
 	return rc;
 }
 
+struct cam_gpio_lookup {
+	struct of_phandle_args spec;
+	int offset;
+};
+
+static int cam_gpio_match(struct gpio_chip *chip, const void *data)
+{
+	struct cam_gpio_lookup *lookup = (struct cam_gpio_lookup *)data;
+
+	if (!device_match_of_node(gpio_device_to_device(chip->gpiodev),
+				  lookup->spec.np))
+		return 0;
+	if (!chip->of_xlate || chip->of_gpio_n_cells != lookup->spec.args_count)
+		lookup->offset = -EINVAL;
+	else
+		lookup->offset = chip->of_xlate(chip, &lookup->spec, NULL);
+	return 1;
+}
+
+int cam_soc_util_get_gpio(struct device_node *node, int index)
+{
+	struct cam_gpio_lookup lookup;
+	struct gpio_device *gdev;
+	int rc;
+
+	rc = of_parse_phandle_with_args_map(node, "gpios", "gpio", index,
+					  &lookup.spec);
+	if (rc)
+		return rc;
+	gdev = gpio_device_find(&lookup, cam_gpio_match);
+	of_node_put(lookup.spec.np);
+	if (!gdev)
+		return -EPROBE_DEFER;
+	rc = lookup.offset < 0 ? lookup.offset :
+		gpio_device_get_base(gdev) + lookup.offset;
+	gpio_device_put(gdev);
+	return rc;
+}
+
 static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 {
 	int32_t rc = 0, i = 0;
@@ -957,7 +1017,13 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 		return -EINVAL;
 	}
 
-	gpio_array_size = of_gpio_count(of_node);
+	/*
+	 * Mainline removed of_gpio_count()/of_get_gpio(). They were thin wrappers
+	 * over the named-property helpers on the standard "gpios" property, so
+	 * use those directly to keep the exact same numbers/order.
+	 */
+	gpio_array_size = of_count_phandle_with_args(of_node, "gpios",
+		"#gpio-cells");
 
 	if (gpio_array_size <= 0)
 		return 0;
@@ -969,7 +1035,10 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 		goto free_gpio_conf;
 
 	for (i = 0; i < gpio_array_size; i++) {
-		gpio_array[i] = of_get_gpio(of_node, i);
+		rc = cam_soc_util_get_gpio(of_node, i);
+		if (rc < 0)
+			goto free_gpio_array;
+		gpio_array[i] = rc;
 		CAM_DBG(CAM_UTIL, "gpio_array[%d] = %d", i, gpio_array[i]);
 	}
 
@@ -985,7 +1054,7 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 	}
 
 	gconf->cam_gpio_common_tbl = kcalloc(gpio_array_size,
-				sizeof(struct gpio), GFP_KERNEL);
+				sizeof(struct cam_gpio), GFP_KERNEL);
 	if (!gconf->cam_gpio_common_tbl) {
 		rc = -ENOMEM;
 		goto free_gpio_array;
@@ -1016,7 +1085,7 @@ static int cam_soc_util_request_gpio_table(
 	uint8_t size = 0;
 	struct cam_soc_gpio_data *gpio_conf =
 			soc_info->gpio_data;
-	struct gpio *gpio_tbl = NULL;
+	struct cam_gpio *gpio_tbl = NULL;
 
 
 	if (!gpio_conf) {
@@ -1054,7 +1123,13 @@ static int cam_soc_util_request_gpio_table(
 			}
 		}
 	} else {
-		gpio_free_array(gpio_tbl, size);
+		/*
+		 * Mainline removed gpio_free_array() (it took the now-gone
+		 * "struct gpio" array). Free each line individually via the
+		 * single-integer API; same lifecycle, same ordering.
+		 */
+		for (i = 0; i < size; i++)
+			gpio_free(gpio_tbl[i].gpio);
 	}
 
 	return rc;
@@ -1192,14 +1267,19 @@ int cam_soc_util_get_dt_properties(struct cam_hw_soc_info *soc_info)
 			soc_info->dev_name);
 		rc = 0;
 	} else {
-		soc_info->irq_line =
-			platform_get_resource_byname(soc_info->pdev,
-			IORESOURCE_IRQ, soc_info->irq_name);
-		if (!soc_info->irq_line) {
+		/*
+		 * DT IRQs are not populated as IORESOURCE_IRQ platform
+		 * resources; use platform_get_irq_byname() to parse the DT
+		 * interrupts/interrupt-names. Returns a negative errno on failure.
+		 */
+		int irq = platform_get_irq_byname(soc_info->pdev,
+			soc_info->irq_name);
+		if (irq < 0) {
 			CAM_ERR(CAM_UTIL, "no irq resource");
 			rc = -ENODEV;
 			return rc;
 		}
+		soc_info->irq_line = irq;
 	}
 
 	rc = cam_soc_util_get_dt_regulator_info(soc_info);
@@ -1421,6 +1501,49 @@ disable_rgltr:
 	return rc;
 }
 
+/*
+ * A device whose node has an OPP table scales its source clock through it,
+ * so that the rate carries the CX corner it needs (see
+ * cam_soc_util_set_soc_clk_rate()).
+ */
+static int cam_soc_util_request_opp(struct cam_hw_soc_info *soc_info)
+{
+	struct device *dev = soc_info->dev;
+	int rc;
+
+	if (soc_info->src_clk_idx < 0 ||
+		!of_property_present(dev->of_node, "operating-points-v2"))
+		return 0;
+
+	rc = dev_pm_opp_set_clkname(dev,
+		soc_info->clk_name[soc_info->src_clk_idx]);
+	if (rc < 0) {
+		CAM_ERR(CAM_UTIL, "OPP clock %s failed: %d",
+			soc_info->clk_name[soc_info->src_clk_idx], rc);
+		return rc;
+	}
+	soc_info->opp_token = rc;
+
+	rc = dev_pm_opp_of_add_table(dev);
+	if (rc) {
+		CAM_ERR(CAM_UTIL, "OPP table failed: %d", rc);
+		dev_pm_opp_put_clkname(soc_info->opp_token);
+		soc_info->opp_token = 0;
+	}
+
+	return rc;
+}
+
+static void cam_soc_util_release_opp(struct cam_hw_soc_info *soc_info)
+{
+	if (!soc_info->opp_token)
+		return;
+
+	dev_pm_opp_of_remove_table(soc_info->dev);
+	dev_pm_opp_put_clkname(soc_info->opp_token);
+	soc_info->opp_token = 0;
+}
+
 int cam_soc_util_request_platform_resource(
 	struct cam_hw_soc_info *soc_info,
 	irq_handler_t handler, void *irq_data)
@@ -1473,7 +1596,7 @@ int cam_soc_util_request_platform_resource(
 	}
 
 	if (soc_info->irq_line) {
-		rc = devm_request_irq(soc_info->dev, soc_info->irq_line->start,
+		rc = devm_request_irq(soc_info->dev, soc_info->irq_line,
 			handler, IRQF_TRIGGER_RISING,
 			soc_info->irq_name, irq_data);
 		if (rc) {
@@ -1481,7 +1604,7 @@ int cam_soc_util_request_platform_resource(
 			rc = -EBUSY;
 			goto put_regulator;
 		}
-		disable_irq(soc_info->irq_line->start);
+		disable_irq(soc_info->irq_line);
 		soc_info->irq_data = irq_data;
 	}
 
@@ -1489,13 +1612,18 @@ int cam_soc_util_request_platform_resource(
 	for (i = 0; i < soc_info->num_clk; i++) {
 		soc_info->clk[i] = clk_get(soc_info->dev,
 			soc_info->clk_name[i]);
-		if (!soc_info->clk[i]) {
-			CAM_ERR(CAM_UTIL, "get failed for %s",
-				soc_info->clk_name[i]);
-			rc = -ENOENT;
+		if (IS_ERR(soc_info->clk[i])) {
+			rc = PTR_ERR(soc_info->clk[i]);
+			soc_info->clk[i] = NULL;
+			CAM_ERR(CAM_UTIL, "get failed for %s: %d",
+				soc_info->clk_name[i], rc);
 			goto put_clk;
 		}
 	}
+
+	rc = cam_soc_util_request_opp(soc_info);
+	if (rc)
+		goto put_clk;
 
 	rc = cam_soc_util_request_pinctrl(soc_info);
 	if (rc)
@@ -1513,6 +1641,7 @@ int cam_soc_util_request_platform_resource(
 	return rc;
 
 put_clk:
+	cam_soc_util_release_opp(soc_info);
 	if (i == -1)
 		i = soc_info->num_clk;
 	for (i = i - 1; i >= 0; i--) {
@@ -1523,9 +1652,9 @@ put_clk:
 	}
 
 	if (soc_info->irq_line) {
-		disable_irq(soc_info->irq_line->start);
+		disable_irq(soc_info->irq_line);
 		devm_free_irq(soc_info->dev,
-			soc_info->irq_line->start, irq_data);
+			soc_info->irq_line, irq_data);
 	}
 
 put_regulator:
@@ -1563,6 +1692,11 @@ int cam_soc_util_release_platform_resource(struct cam_hw_soc_info *soc_info)
 		return -EINVAL;
 	}
 
+	if (soc_info->irq_line)
+		devm_free_irq(soc_info->dev, soc_info->irq_line, soc_info->irq_data);
+
+	cam_soc_util_release_opp(soc_info);
+
 	for (i = soc_info->num_clk - 1; i >= 0; i--) {
 		clk_put(soc_info->clk[i]);
 		soc_info->clk[i] = NULL;
@@ -1579,12 +1713,6 @@ int cam_soc_util_release_platform_resource(struct cam_hw_soc_info *soc_info)
 		iounmap(soc_info->reg_map[i].mem_base);
 		soc_info->reg_map[i].mem_base = NULL;
 		soc_info->reg_map[i].size = 0;
-	}
-
-	if (soc_info->irq_line) {
-		disable_irq(soc_info->irq_line->start);
-		devm_free_irq(soc_info->dev,
-			soc_info->irq_line->start, soc_info->irq_data);
 	}
 
 	if (soc_info->pinctrl_info.pinctrl)
@@ -1698,4 +1826,3 @@ int cam_soc_util_reg_dump(struct cam_hw_soc_info *soc_info,
 
 	return 0;
 }
-

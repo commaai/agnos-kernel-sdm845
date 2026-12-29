@@ -16,9 +16,15 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/gpio.h>
+/*
+ * <linux/gpio.h> no longer transitively pulls in the pinctrl consumer
+ * API. Include it explicitly for devm_pinctrl_get/pinctrl_lookup_state/etc.
+ */
+#include <linux/pinctrl/consumer.h>
 #include "cam_debug_util.h"
 #include "cam_res_mgr_api.h"
 #include "cam_res_mgr_private.h"
+#include "cam_soc_util.h"
 
 static struct cam_res_mgr *cam_res;
 
@@ -26,7 +32,6 @@ static void cam_res_mgr_free_res(void)
 {
 	struct cam_dev_res *dev_res, *dev_temp;
 	struct cam_gpio_res *gpio_res, *gpio_temp;
-	struct cam_flash_res *flash_res, *flash_temp;
 
 	if (!cam_res)
 		return;
@@ -44,125 +49,10 @@ static void cam_res_mgr_free_res(void)
 	}
 	mutex_unlock(&cam_res->gpio_res_lock);
 
-	mutex_lock(&cam_res->flash_res_lock);
-	list_for_each_entry_safe(flash_res, flash_temp,
-		&cam_res->flash_res_list, list) {
-		list_del_init(&flash_res->list);
-		kfree(flash_res);
-	}
-	mutex_unlock(&cam_res->flash_res_lock);
-
 	mutex_lock(&cam_res->clk_res_lock);
 	cam_res->shared_clk_ref_count = 0;
 	mutex_unlock(&cam_res->clk_res_lock);
 }
-
-void cam_res_mgr_led_trigger_register(const char *name, struct led_trigger **tp)
-{
-	bool found = false;
-	struct cam_flash_res *flash_res;
-
-	if (!cam_res) {
-		/*
-		 * If this driver not probed, then just register the
-		 * led trigger.
-		 */
-		led_trigger_register_simple(name, tp);
-		return;
-	}
-
-	mutex_lock(&cam_res->flash_res_lock);
-	list_for_each_entry(flash_res, &cam_res->flash_res_list, list) {
-		if (!strcmp(flash_res->name, name)) {
-			found = true;
-			break;
-		}
-	}
-	mutex_unlock(&cam_res->flash_res_lock);
-
-	if (found) {
-		*tp = flash_res->trigger;
-	} else {
-		flash_res = kzalloc(sizeof(struct cam_flash_res), GFP_KERNEL);
-		if (!flash_res) {
-			CAM_ERR(CAM_RES,
-				"Failed to malloc memory for flash_res:%s",
-				name);
-			*tp = NULL;
-			return;
-		}
-
-		led_trigger_register_simple(name, tp);
-		INIT_LIST_HEAD(&flash_res->list);
-		flash_res->trigger = *tp;
-		flash_res->name = name;
-
-		mutex_lock(&cam_res->flash_res_lock);
-		list_add_tail(&flash_res->list, &cam_res->flash_res_list);
-		mutex_unlock(&cam_res->flash_res_lock);
-	}
-}
-EXPORT_SYMBOL(cam_res_mgr_led_trigger_register);
-
-void cam_res_mgr_led_trigger_unregister(struct led_trigger *tp)
-{
-	bool found = false;
-	struct cam_flash_res *flash_res;
-
-	if (!cam_res) {
-		/*
-		 * If this driver not probed, then just unregister the
-		 * led trigger.
-		 */
-		led_trigger_unregister_simple(tp);
-		return;
-	}
-
-	mutex_lock(&cam_res->flash_res_lock);
-	list_for_each_entry(flash_res, &cam_res->flash_res_list, list) {
-		if (flash_res->trigger == tp) {
-			found = true;
-			break;
-		}
-	}
-
-	if (found) {
-		led_trigger_unregister_simple(tp);
-		list_del_init(&flash_res->list);
-		kfree(flash_res);
-	}
-	mutex_unlock(&cam_res->flash_res_lock);
-}
-EXPORT_SYMBOL(cam_res_mgr_led_trigger_unregister);
-
-void cam_res_mgr_led_trigger_event(struct led_trigger *trig,
-	enum led_brightness brightness)
-{
-	bool found = false;
-	struct cam_flash_res *flash_res;
-
-	if (!cam_res) {
-		/*
-		 * If this driver not probed, then just trigger
-		 * the led event.
-		 */
-		led_trigger_event(trig, brightness);
-		return;
-	}
-
-	mutex_lock(&cam_res->flash_res_lock);
-	list_for_each_entry(flash_res, &cam_res->flash_res_list, list) {
-		if (flash_res->trigger == trig) {
-			found = true;
-			break;
-		}
-	}
-	mutex_unlock(&cam_res->flash_res_lock);
-
-	if (found)
-		led_trigger_event(trig, brightness);
-}
-EXPORT_SYMBOL(cam_res_mgr_led_trigger_event);
 
 int cam_res_mgr_shared_pinctrl_init(void)
 {
@@ -416,22 +306,10 @@ int cam_res_mgr_gpio_request(struct device *dev, uint gpio,
 	 */
 	if (!found) {
 		rc = gpio_request_one(gpio, flags, label);
-                if(rc==0 && gpio==69){
-                 CAM_ERR(CAM_RES, "gpio %d:%s request successly",
-                                gpio, label);
-                }
 		if (rc) {
 			CAM_ERR(CAM_RES, "gpio %d:%s request fails",
 				gpio, label);
-			///ALTEK_TAG_HwMiniISP>>>
-			/*Dual sensor use the same GPIO so that GPIO request fails, bypass this issue*/
-			if((!strcmp(label, "CAM_CUSTOM0") || !strcmp(label, "CAM_CUSTOM2")) && rc == -16){
-				CAM_INFO(CAM_RES, "Miniisp power gpio %d : %s",gpio, label);
-				rc = 0;
-			}
-			else
-				return rc;
-			///ALTEK_TAG_HwMiniISP<<<
+			return rc;
 		}
                 
 	}
@@ -548,7 +426,7 @@ static void cam_res_mgr_gpio_free(struct device *dev, uint gpio)
 }
 
 void cam_res_mgr_gpio_free_arry(struct device *dev,
-		const struct gpio *array, size_t num)
+		const struct cam_gpio *array, size_t num)
 {
 	while (num--)
 		cam_res_mgr_gpio_free(dev, (array[num]).gpio);
@@ -624,13 +502,14 @@ EXPORT_SYMBOL(cam_res_mgr_shared_clk_config);
 static int cam_res_mgr_parse_dt(struct device *dev)
 {
 	int rc = 0;
+	int i;
 	struct device_node *of_node = NULL;
 	struct cam_res_mgr_dt *dt = &cam_res->dt;
 
 	of_node = dev->of_node;
 
-	dt->num_shared_gpio = of_property_count_u32_elems(of_node,
-		"shared-gpios");
+	dt->num_shared_gpio = of_count_phandle_with_args(of_node,
+		"gpios", "#gpio-cells");
 
 	if (dt->num_shared_gpio > MAX_SHARED_GPIO_SIZE ||
 		dt->num_shared_gpio <= 0) {
@@ -643,11 +522,11 @@ static int cam_res_mgr_parse_dt(struct device *dev)
 		return -EINVAL;
 	}
 
-	rc = of_property_read_u32_array(of_node, "shared-gpios",
-		dt->shared_gpio, dt->num_shared_gpio);
-	if (rc) {
-		CAM_ERR(CAM_RES, "Get shared gpio array failed.");
-		return -EINVAL;
+	for (i = 0; i < dt->num_shared_gpio; i++) {
+		rc = cam_soc_util_get_gpio(of_node, i);
+		if (rc < 0)
+			return rc;
+		dt->shared_gpio[i] = rc;
 	}
 
 	dt->pinctrl_info.pinctrl = devm_pinctrl_get(dev);
@@ -680,7 +559,7 @@ static int cam_res_mgr_parse_dt(struct device *dev)
 
 	devm_pinctrl_put(dt->pinctrl_info.pinctrl);
 
-	return rc;
+	return 0;
 }
 
 static int cam_res_mgr_probe(struct platform_device *pdev)
@@ -692,7 +571,6 @@ static int cam_res_mgr_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	cam_res->dev = &pdev->dev;
-	mutex_init(&cam_res->flash_res_lock);
 	mutex_init(&cam_res->gpio_res_lock);
 	mutex_init(&cam_res->clk_res_lock);
 
@@ -709,20 +587,17 @@ static int cam_res_mgr_probe(struct platform_device *pdev)
 	cam_res->pstatus = PINCTRL_STATUS_PUT;
 
 	INIT_LIST_HEAD(&cam_res->gpio_res_list);
-	INIT_LIST_HEAD(&cam_res->flash_res_list);
 
 	return 0;
 }
 
-static int cam_res_mgr_remove(struct platform_device *pdev)
+static void cam_res_mgr_remove(struct platform_device *pdev)
 {
 	if (cam_res) {
 		cam_res_mgr_free_res();
 		kfree(cam_res);
 		cam_res = NULL;
 	}
-
-	return 0;
 }
 
 static const struct of_device_id cam_res_mgr_dt_match[] = {
@@ -742,17 +617,15 @@ static struct platform_driver cam_res_mgr_driver = {
 	},
 };
 
-static int __init cam_res_mgr_init(void)
+int cam_res_mgr_init(void)
 {
 	return platform_driver_register(&cam_res_mgr_driver);
 }
 
-static void __exit cam_res_mgr_exit(void)
+void cam_res_mgr_exit(void)
 {
 	platform_driver_unregister(&cam_res_mgr_driver);
 }
 
-module_init(cam_res_mgr_init);
-module_exit(cam_res_mgr_exit);
 MODULE_DESCRIPTION("Camera resource manager driver");
 MODULE_LICENSE("GPL v2");

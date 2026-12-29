@@ -19,10 +19,7 @@
 #include "cam_cpastop_hw.h"
 #include "cam_io_util.h"
 #include "cam_cpas_soc.h"
-#include "cpastop100.h"
 #include "cpastop_v170_110.h"
-#include "cpastop_v175_100.h"
-#include "cpastop_v175_101.h"
 
 struct cam_camnoc_info *camnoc_info;
 
@@ -628,17 +625,8 @@ static int cam_cpastop_init_hw_version(struct cam_hw_info *cpas_hw,
 		hw_caps->cpas_version.incr);
 
 	switch (soc_info->hw_version) {
-	case CAM_CPAS_TITAN_170_V100:
-		camnoc_info = &cam170_cpas100_camnoc_info;
-		break;
 	case CAM_CPAS_TITAN_170_V110:
 		camnoc_info = &cam170_cpas110_camnoc_info;
-		break;
-	case CAM_CPAS_TITAN_175_V100:
-		camnoc_info = &cam175_cpas100_camnoc_info;
-		break;
-	case CAM_CPAS_TITAN_175_V101:
-		camnoc_info = &cam175_cpas101_camnoc_info;
 		break;
 	default:
 		CAM_ERR(CAM_CPAS, "Camera Version not supported %d.%d.%d",

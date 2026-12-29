@@ -1315,24 +1315,16 @@ static int cam_icp_hw_mgr_create_debugfs_entry(void)
 	if (!icp_hw_mgr.dentry)
 		return -ENOMEM;
 
-	if (!debugfs_create_bool("icp_pc",
+	debugfs_create_bool("icp_pc",
 		0644,
 		icp_hw_mgr.dentry,
-		&icp_hw_mgr.icp_pc_flag)) {
-		CAM_ERR(CAM_ICP, "failed to create icp_pc entry");
-		rc = -ENOMEM;
-		goto err;
-	}
+		&icp_hw_mgr.icp_pc_flag);
 	icp_hw_mgr.icp_pc_flag = false;
 
-	if (!debugfs_create_bool("ipe_bps_pc",
+	debugfs_create_bool("ipe_bps_pc",
 		0644,
 		icp_hw_mgr.dentry,
-		&icp_hw_mgr.ipe_bps_pc_flag)) {
-		CAM_ERR(CAM_ICP, "failed to create ipe_bps_pc entry");
-		rc = -ENOMEM;
-		goto err;
-	}
+		&icp_hw_mgr.ipe_bps_pc_flag);
 	icp_hw_mgr.ipe_bps_pc_flag = false;
 
 	if (!debugfs_create_file("icp_debug_clk",
@@ -1344,13 +1336,10 @@ static int cam_icp_hw_mgr_create_debugfs_entry(void)
 		goto err;
 	}
 
-	if (!debugfs_create_bool("a5_jtag_debug",
+	debugfs_create_bool("a5_jtag_debug",
 		0644,
 		icp_hw_mgr.dentry,
-		&icp_hw_mgr.a5_jtag_debug)) {
-		rc = -ENOMEM;
-		goto err;
-	}
+		&icp_hw_mgr.a5_jtag_debug);
 
 	if (!debugfs_create_file("a5_debug_type",
 		0644,
@@ -1521,8 +1510,12 @@ static int cam_icp_mgr_process_msg_frame_process(uint32_t *msg_ptr)
 
 	ioconfig_ack = (struct hfi_msg_ipebps_async_ack *)msg_ptr;
 	if (ioconfig_ack->err_type != HFI_ERR_SYS_NONE) {
-		CAM_ERR(CAM_ICP, "failed with error : %u",
-		ioconfig_ack->err_type);
+		if (ioconfig_ack->err_type == CAMERAICP_EABORTED)
+			CAM_WARN(CAM_ICP, "request %llu aborted",
+				(unsigned long long)ioconfig_ack->user_data2);
+		else
+			CAM_ERR(CAM_ICP, "failed with error : %u",
+				ioconfig_ack->err_type);
 		return -EIO;
 	}
 
@@ -1772,6 +1765,12 @@ static int cam_icp_mgr_trigger_recovery(struct cam_icp_hw_mgr *hw_mgr)
 	CAM_DBG(CAM_ICP, "Enter");
 
 	mutex_lock(&hw_mgr->hw_mgr_mutex);
+	/* The ICP was closed while this waited, its memory is gone */
+	if (!hw_mgr->fw_download) {
+		mutex_unlock(&hw_mgr->hw_mgr_mutex);
+		return rc;
+	}
+
 	if (hw_mgr->recovery) {
 		CAM_ERR(CAM_ICP, "Recovery is set");
 		mutex_unlock(&hw_mgr->hw_mgr_mutex);
@@ -1996,7 +1995,7 @@ static int32_t cam_icp_mgr_process_msg(void *priv, void *data)
 	return rc;
 }
 
-int32_t cam_icp_hw_mgr_cb(uint32_t irq_status, void *data)
+static int32_t cam_icp_hw_mgr_cb(uint32_t irq_status, void *data)
 {
 	int32_t rc = 0;
 	unsigned long flags;
@@ -3465,7 +3464,7 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 
 		soc_req = (struct cam_icp_clk_bw_request *)blob_data;
 		*clk_info = *soc_req;
-		CAM_DBG(CAM_ICP, "%llu %llu %d %d %d",
+		CAM_DBG(CAM_ICP, "%llu %u %u %llu %llu",
 			clk_info->budget_ns, clk_info->frame_cycles,
 			clk_info->rt_flag, clk_info->uncompressed_bw,
 			clk_info->compressed_bw);
@@ -4519,11 +4518,23 @@ static int cam_icp_mgr_init_devs(struct device_node *of_node)
 		child_dev_intf = (struct cam_hw_intf *)platform_get_drvdata(
 			child_pdev);
 		if (!child_dev_intf) {
-			CAM_ERR(CAM_ICP, "no child device");
+			/*
+			 * The a5/ipe/bps child devices probe via deferred
+			 * probe and may not have set their drvdata yet when cam-icp's
+			 * HW manager initialises. The legacy code only tolerated this
+			 * for the optional ipe1; for a required child it left
+			 * a5/bps/ipe0_dev_intf NULL, so cam_icp_mgr_hw_open() later
+			 * failed with "a5_dev_intf is invalid" and FW download failed.
+			 * Defer the whole cam-icp probe until every child is up.
+			 */
 			of_node_put(child_node);
-			if (!icp_hw_mgr.ipe1_enable)
-				continue;
-			goto compat_hw_name_failed;
+			if (icp_hw_mgr.ipe1_enable) {
+				CAM_DBG(CAM_ICP,
+					"child %s not ready, defer cam-icp", name);
+				rc = -EPROBE_DEFER;
+				goto compat_hw_name_failed;
+			}
+			continue;
 		}
 		icp_hw_mgr.devices[child_dev_intf->hw_type]
 			[child_dev_intf->hw_idx] = child_dev_intf;
@@ -4555,22 +4566,21 @@ static int cam_icp_mgr_create_wq(void)
 	int i;
 
 	rc = cam_req_mgr_workq_create("icp_command_queue", ICP_WORKQ_NUM_TASK,
-		&icp_hw_mgr.cmd_work, CRM_WORKQ_USAGE_NON_IRQ,
-		0);
+		&icp_hw_mgr.cmd_work, 0);
 	if (rc) {
 		CAM_ERR(CAM_ICP, "unable to create a command worker");
 		goto cmd_work_failed;
 	}
 
 	rc = cam_req_mgr_workq_create("icp_message_queue", ICP_WORKQ_NUM_TASK,
-		&icp_hw_mgr.msg_work, CRM_WORKQ_USAGE_IRQ, 0);
+		&icp_hw_mgr.msg_work, 0);
 	if (rc) {
 		CAM_ERR(CAM_ICP, "unable to create a message worker");
 		goto msg_work_failed;
 	}
 
 	rc = cam_req_mgr_workq_create("icp_timer_queue", ICP_WORKQ_NUM_TASK,
-		&icp_hw_mgr.timer_work, CRM_WORKQ_USAGE_IRQ, 0);
+		&icp_hw_mgr.timer_work, 0);
 	if (rc) {
 		CAM_ERR(CAM_ICP, "unable to create a timer worker");
 		goto timer_work_failed;
@@ -4654,6 +4664,33 @@ static int cam_icp_mgr_cmd(void *hw_mgr_priv, void *cmd_args)
 	return rc;
 }
 
+void cam_icp_hw_mgr_deinit(void *token)
+{
+	int i;
+
+	cam_smmu_unset_client_page_fault_handler(icp_hw_mgr.iommu_hdl, token);
+	debugfs_remove_recursive(icp_hw_mgr.dentry);
+	for (i = 0; i < CAM_ICP_CTX_MAX; i++)
+		cam_icp_ctx_timer_stop(&icp_hw_mgr.ctx_data[i]);
+	cam_icp_device_timer_stop(&icp_hw_mgr);
+	cam_icp_mgr_hw_close(&icp_hw_mgr, NULL);
+	cam_req_mgr_workq_destroy(&icp_hw_mgr.timer_work);
+	cam_req_mgr_workq_destroy(&icp_hw_mgr.msg_work);
+	cam_req_mgr_workq_destroy(&icp_hw_mgr.cmd_work);
+	kfree(icp_hw_mgr.timer_work_data);
+	kfree(icp_hw_mgr.msg_work_data);
+	kfree(icp_hw_mgr.cmd_work_data);
+	cam_smmu_ops(icp_hw_mgr.iommu_hdl, CAM_SMMU_DETACH);
+	cam_smmu_destroy_handle(icp_hw_mgr.iommu_hdl);
+	cam_smmu_destroy_handle(icp_hw_mgr.iommu_sec_hdl);
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_BPS]);
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_IPE]);
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_A5]);
+	for (i = 0; i < CAM_ICP_CTX_MAX; i++)
+		mutex_destroy(&icp_hw_mgr.ctx_data[i].ctx_mutex);
+	mutex_destroy(&icp_hw_mgr.hw_mgr_mutex);
+}
+
 int cam_icp_hw_mgr_init(struct device_node *of_node, uint64_t *hw_mgr_hdl,
 	int *iommu_hdl)
 {
@@ -4687,8 +4724,18 @@ int cam_icp_hw_mgr_init(struct device_node *of_node, uint64_t *hw_mgr_hdl,
 	for (i = 0; i < CAM_ICP_CTX_MAX; i++)
 		mutex_init(&icp_hw_mgr.ctx_data[i].ctx_mutex);
 
-	cam_cpas_get_hw_info(&query.camera_family,
+	/*
+	 * Defer the whole cam-icp probe until CPAS is up. The caps read
+	 * here determines ipe0/ipe1/bps_enable; if CPAS isn't ready cam_caps stays 0
+	 * so ipe1_enable is wrongly false, and cam_icp_mgr_init_devs() then silently
+	 * skips the (not-yet-probed) a5/ipe/bps children, leaving a5_dev_intf NULL.
+	 * camerad's open of cam-icp then fails ("a5_dev_intf is invalid", FW download
+	 * failed). Deferring guarantees correct caps + all children present on retry.
+	 */
+	rc = cam_cpas_get_hw_info(&query.camera_family,
 		&query.camera_version, &query.cpas_version, &cam_caps);
+	if (rc)
+		return -EPROBE_DEFER;
 	if (cam_caps & CPAS_IPE0_BIT)
 		icp_hw_mgr.ipe0_enable = true;
 	if (cam_caps & CPAS_IPE1_BIT)

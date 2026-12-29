@@ -13,42 +13,8 @@
 #ifndef __CAM_RES_MGR_API_H__
 #define __CAM_RES_MGR_API_H__
 
-#include <linux/leds.h>
-
-/**
- * @brief: Register the led trigger
- *
- *  The newly registered led trigger is assigned to flash_res_list.
- *
- * @name  : Pointer to int led trigger name
- * @tp    : Save the returned led trigger
- *
- * @return None
- */
-void cam_res_mgr_led_trigger_register(const char *name,
-	struct led_trigger **tp);
-
-/**
- * @brief: Unregister the led trigger
- *
- *  Free the flash_res if this led trigger isn't used by other device .
- *
- * @tp : Pointer to the led trigger
- *
- * @return None
- */
-void cam_res_mgr_led_trigger_unregister(struct led_trigger *tp);
-
-/**
- * @brief: Trigger the event to led core
- *
- * @trig       : Pointer to the led trigger
- * @brightness : The brightness need to fire
- *
- * @return None
- */
-void cam_res_mgr_led_trigger_event(struct led_trigger *trig,
-	enum led_brightness brightness);
+/* Defined in cam_soc_util.h (replaces the removed <linux/gpio.h> struct gpio) */
+struct cam_gpio;
 
 /**
  * @brief: Get the corresponding pinctrl of dev
@@ -119,7 +85,7 @@ int cam_res_mgr_gpio_request(struct device *dev, unsigned int gpio,
  * @return Status of operation. Negative in case of error. Zero otherwise.
  */
 void cam_res_mgr_gpio_free_arry(struct device *dev,
-	const struct gpio *array, size_t num);
+	const struct cam_gpio *array, size_t num);
 
 /**
  * @brief: Set GPIO power level

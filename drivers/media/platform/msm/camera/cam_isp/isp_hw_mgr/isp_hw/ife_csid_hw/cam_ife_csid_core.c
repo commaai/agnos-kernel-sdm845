@@ -2088,7 +2088,7 @@ static int cam_ife_csid_get_time_stamp(
 		CAM_IFE_CSID_QTIMER_MUL_FACTOR,
 		CAM_IFE_CSID_QTIMER_DIV_FACTOR);
 
-	get_monotonic_boottime64(&ts);
+	ktime_get_boottime_ts64(&ts);
 	time_stamp->boot_timestamp = (uint64_t)((ts.tv_sec * 1000000000) +
 		ts.tv_nsec);
 
@@ -2102,7 +2102,7 @@ static int cam_ife_csid_set_csid_debug(struct cam_ife_csid_hw   *csid_hw,
 
 	csid_debug = (uint32_t  *) cmd_args;
 	csid_hw->csid_debug = *csid_debug;
-	CAM_DBG(CAM_ISP, "CSID:%d set csid debug value:%d",
+	CAM_DBG(CAM_ISP, "CSID:%d set csid debug value:%llu",
 		csid_hw->hw_intf->hw_idx, csid_hw->csid_debug);
 
 	return 0;
@@ -2727,7 +2727,7 @@ static int cam_ife_csid_process_cmd(void *hw_priv,
 
 }
 
-irqreturn_t cam_ife_csid_irq(int irq_num, void *data)
+static irqreturn_t cam_ife_csid_irq(int irq_num, void *data)
 {
 	struct cam_ife_csid_hw          *csid_hw;
 	struct cam_hw_soc_info          *soc_info;

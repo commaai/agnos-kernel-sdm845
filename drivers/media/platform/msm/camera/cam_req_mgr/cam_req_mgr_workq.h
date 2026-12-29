@@ -74,8 +74,7 @@ struct crm_workq_task {
  * @work       : work token used by workqueue
  * @job        : workqueue internal job struct
  * task -
- * @lock_bh    : lock for task structs
- * @in_irq     : set true if workque can be used in irq context
+ * @lock       : lock for task structs, taken in hard irq context too
  * @free_cnt   : num of free/available tasks
  * @empty_head : list  head of available taska which can be used
  *               or acquired in order to enqueue a task to workq
@@ -86,8 +85,7 @@ struct crm_workq_task {
 struct cam_req_mgr_core_workq {
 	struct work_struct         work;
 	struct workqueue_struct   *job;
-	spinlock_t                 lock_bh;
-	uint32_t                   in_irq;
+	spinlock_t                 lock;
 
 	/* tasks */
 	struct {
@@ -116,8 +114,7 @@ struct cam_req_mgr_core_workq {
  * the workq pointer to caller.
  */
 int cam_req_mgr_workq_create(char *name, int32_t num_tasks,
-	struct cam_req_mgr_core_workq **workq, enum crm_workq_context in_irq,
-	int flags);
+	struct cam_req_mgr_core_workq **workq, int flags);
 
 /**
  * cam_req_mgr_workq_destroy()

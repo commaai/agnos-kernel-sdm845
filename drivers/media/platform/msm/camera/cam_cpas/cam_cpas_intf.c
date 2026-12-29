@@ -333,8 +333,11 @@ int cam_cpas_register_client(
 	int rc;
 
 	if (!CAM_CPAS_INTF_INITIALIZED()) {
-		CAM_ERR(CAM_CPAS, "cpas intf not initialized");
-		return -ENODEV;
+		/*
+		 * CPAS may not have probed yet: its clients probe again later.
+		 */
+		CAM_DBG(CAM_CPAS, "cpas intf not initialized yet, defer client");
+		return -EPROBE_DEFER;
 	}
 
 	if (g_cpas_intf->hw_intf->hw_ops.process_cmd) {
@@ -353,7 +356,7 @@ int cam_cpas_register_client(
 }
 EXPORT_SYMBOL(cam_cpas_register_client);
 
-int cam_cpas_subdev_cmd(struct cam_cpas_intf *cpas_intf,
+static int cam_cpas_subdev_cmd(struct cam_cpas_intf *cpas_intf,
 	struct cam_control *cmd)
 {
 	int rc = 0;
@@ -611,11 +614,11 @@ error_destroy_mem:
 	return rc;
 }
 
-static int cam_cpas_dev_remove(struct platform_device *dev)
+static void cam_cpas_dev_remove(struct platform_device *dev)
 {
 	if (!CAM_CPAS_INTF_INITIALIZED()) {
 		CAM_ERR(CAM_CPAS, "cpas intf not initialized");
-		return -ENODEV;
+		return;
 	}
 
 	mutex_lock(&g_cpas_intf->intf_lock);
@@ -626,8 +629,6 @@ static int cam_cpas_dev_remove(struct platform_device *dev)
 	mutex_destroy(&g_cpas_intf->intf_lock);
 	kfree(g_cpas_intf);
 	g_cpas_intf = NULL;
-
-	return 0;
 }
 
 static const struct of_device_id cam_cpas_dt_match[] = {
@@ -646,17 +647,15 @@ static struct platform_driver cam_cpas_driver = {
 	},
 };
 
-static int __init cam_cpas_dev_init_module(void)
+int cam_cpas_dev_init_module(void)
 {
 	return platform_driver_register(&cam_cpas_driver);
 }
 
-static void __exit cam_cpas_dev_exit_module(void)
+void cam_cpas_dev_exit_module(void)
 {
 	platform_driver_unregister(&cam_cpas_driver);
 }
 
-module_init(cam_cpas_dev_init_module);
-module_exit(cam_cpas_dev_exit_module);
 MODULE_DESCRIPTION("MSM CPAS driver");
 MODULE_LICENSE("GPL v2");

@@ -147,7 +147,7 @@ static int32_t cam_csiphy_platform_probe(struct platform_device *pdev)
 		&csiphy_subdev_intern_ops;
 	new_csiphy_dev->v4l2_dev_str.ops =
 		&csiphy_subdev_ops;
-	strlcpy(new_csiphy_dev->device_name, CAMX_CSIPHY_DEV_NAME,
+	strscpy(new_csiphy_dev->device_name, CAMX_CSIPHY_DEV_NAME,
 		sizeof(new_csiphy_dev->device_name));
 	new_csiphy_dev->v4l2_dev_str.name =
 		new_csiphy_dev->device_name;
@@ -185,17 +185,26 @@ static int32_t cam_csiphy_platform_probe(struct platform_device *pdev)
 	cpas_parms.dev = &pdev->dev;
 	cpas_parms.userdata = new_csiphy_dev;
 
-	strlcpy(cpas_parms.identifier, "csiphy", CAM_HW_IDENTIFIER_LENGTH);
+	strscpy(cpas_parms.identifier, "csiphy", CAM_HW_IDENTIFIER_LENGTH);
 	rc = cam_cpas_register_client(&cpas_parms);
 	if (rc) {
 		CAM_ERR(CAM_CSIPHY, "CPAS registration failed rc: %d", rc);
-		goto csiphy_no_resource;
+		goto csiphy_unregister_subdev;
 	}
 	CAM_DBG(CAM_CSIPHY, "CPAS registration successful handle=%d",
 		cpas_parms.client_handle);
 	new_csiphy_dev->cpas_handle = cpas_parms.client_handle;
 
 	return rc;
+csiphy_unregister_subdev:
+	/*
+	 * cam_register_subdev() already linked sd into
+	 * v4l2_dev->subdevs. If we fail (e.g. CPAS not ready -> -EPROBE_DEFER)
+	 * and free the device without unregistering, the freed sd stays on the
+	 * list and cam_dev_mgr_create_subdev_nodes() later walks into freed
+	 * memory -> panic. Remove it from the list before freeing.
+	 */
+	cam_unregister_subdev(&(new_csiphy_dev->v4l2_dev_str));
 csiphy_no_resource:
 	mutex_destroy(&new_csiphy_dev->mutex);
 	kfree(new_csiphy_dev->ctrl_reg);
@@ -204,7 +213,7 @@ csiphy_no_resource:
 }
 
 
-static int32_t cam_csiphy_device_remove(struct platform_device *pdev)
+static void cam_csiphy_device_remove(struct platform_device *pdev)
 {
 	struct v4l2_subdev *subdev =
 		platform_get_drvdata(pdev);
@@ -212,11 +221,10 @@ static int32_t cam_csiphy_device_remove(struct platform_device *pdev)
 		v4l2_get_subdevdata(subdev);
 
 	cam_cpas_unregister_client(csiphy_dev->cpas_handle);
+	cam_unregister_subdev(&csiphy_dev->v4l2_dev_str);
 	cam_csiphy_soc_release(csiphy_dev);
 	kfree(csiphy_dev->ctrl_reg);
 	devm_kfree(&pdev->dev, csiphy_dev);
-
-	return 0;
 }
 
 static const struct of_device_id cam_csiphy_dt_match[] = {
@@ -237,17 +245,15 @@ static struct platform_driver csiphy_driver = {
 	},
 };
 
-static int32_t __init cam_csiphy_init_module(void)
+int cam_csiphy_init_module(void)
 {
 	return platform_driver_register(&csiphy_driver);
 }
 
-static void __exit cam_csiphy_exit_module(void)
+void cam_csiphy_exit_module(void)
 {
 	platform_driver_unregister(&csiphy_driver);
 }
 
-module_init(cam_csiphy_init_module);
-module_exit(cam_csiphy_exit_module);
 MODULE_DESCRIPTION("CAM CSIPHY driver");
 MODULE_LICENSE("GPL v2");

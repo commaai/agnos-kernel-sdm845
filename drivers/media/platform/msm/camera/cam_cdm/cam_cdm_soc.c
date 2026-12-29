@@ -14,7 +14,6 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/module.h>
-#include <linux/ion.h>
 #include <linux/iommu.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
@@ -22,6 +21,7 @@
 #include "cam_soc_util.h"
 #include "cam_smmu_api.h"
 #include "cam_cdm.h"
+#include "cam_cdm_soc.h"
 #include "cam_soc_util.h"
 #include "cam_io_util.h"
 
@@ -180,7 +180,7 @@ int cam_hw_cdm_soc_get_dt_properties(struct cam_hw_info *cdm_hw,
 		CAM_DBG(CAM_CDM, "CDM Hw Id compatible =%s", id->compatible);
 		((struct cam_cdm *)cdm_hw->core_info)->offset_tbl =
 			(struct cam_cdm_reg_offset_table *)id->data;
-		strlcpy(((struct cam_cdm *)cdm_hw->core_info)->name,
+		strscpy(((struct cam_cdm *)cdm_hw->core_info)->name,
 			id->compatible,
 			sizeof(((struct cam_cdm *)cdm_hw->core_info)->name));
 	}

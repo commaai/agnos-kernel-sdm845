@@ -17,11 +17,9 @@
 #include <linux/clk.h>
 #include <linux/io.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
 #include <linux/of_platform.h>
 #include <linux/module.h>
 #include <linux/irqreturn.h>
-#include <linux/ion.h>
 #include <linux/iommu.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
@@ -134,7 +132,7 @@ struct cam_cci_master_info {
 	uint32_t status;
 	atomic_t q_free[NUM_QUEUES];
 	uint8_t q_lock[NUM_QUEUES];
-	uint8_t reset_pending;
+	bool reset_pending;
 	struct mutex mutex;
 	struct completion reset_complete;
 	struct completion th_complete;
@@ -294,14 +292,7 @@ struct cci_write_async {
 
 irqreturn_t cam_cci_irq(int irq_num, void *data);
 
-#ifdef CONFIG_SPECTRA_CAMERA
 extern struct v4l2_subdev *cam_cci_get_subdev(void);
-#else
-static inline struct v4l2_subdev *cam_cci_get_subdev(void)
-{
-	return NULL;
-}
-#endif
 
 #define VIDIOC_MSM_CCI_CFG \
 	_IOWR('V', BASE_VIDIOC_PRIVATE + 23, struct cam_cci_ctrl *)

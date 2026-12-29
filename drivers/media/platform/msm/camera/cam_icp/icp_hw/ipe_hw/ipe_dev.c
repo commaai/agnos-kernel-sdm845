@@ -39,11 +39,10 @@ static struct cam_ipe_device_hw_info cam_ipe_hw_info[] = {
 		.reserved = 0,
 	},
 };
-EXPORT_SYMBOL(cam_ipe_hw_info);
 
 static char ipe_dev_name[8];
 
-int cam_ipe_register_cpas(struct cam_hw_soc_info *soc_info,
+static int cam_ipe_register_cpas(struct cam_hw_soc_info *soc_info,
 	struct cam_ipe_device_core_info *core_info,
 	uint32_t hw_idx)
 {
@@ -66,7 +65,7 @@ int cam_ipe_register_cpas(struct cam_hw_soc_info *soc_info,
 	return rc;
 }
 
-int cam_ipe_probe(struct platform_device *pdev)
+static int cam_ipe_probe(struct platform_device *pdev)
 {
 	struct cam_hw_info            *ipe_dev = NULL;
 	struct cam_hw_intf            *ipe_dev_intf = NULL;
@@ -81,8 +80,17 @@ int cam_ipe_probe(struct platform_device *pdev)
 	of_property_read_u32(pdev->dev.of_node,
 		"cell-index", &hw_idx);
 
-	cam_cpas_get_hw_info(&query.camera_family,
+	/*
+	 * cam_cpas_get_hw_info() leaves cam_caps untouched and returns
+	 * -ENODEV if CPAS hasn't probed yet (deferred probe). The original ignored
+	 * the rc and read garbage caps, so ipe1 (hw_idx 1) wrongly took the
+	 * "IPE1 absent" -EINVAL path and failed permanently. Defer until CPAS is up
+	 * so the real caps (which DO include IPE1 on sdm845) are read.
+	 */
+	rc = cam_cpas_get_hw_info(&query.camera_family,
 		&query.camera_version, &query.cpas_version, &cam_caps);
+	if (rc)
+		return -EPROBE_DEFER;
 	if ((!(cam_caps & CPAS_IPE1_BIT)) && (hw_idx)) {
 		CAM_ERR(CAM_ICP, "IPE1 hw idx = %d\n", hw_idx);
 		return -EINVAL;
@@ -171,6 +179,22 @@ int cam_ipe_probe(struct platform_device *pdev)
 	return rc;
 }
 
+static void cam_ipe_remove(struct platform_device *pdev)
+{
+	struct cam_hw_intf *intf = platform_get_drvdata(pdev);
+	struct cam_hw_info *hw = intf->hw_priv;
+	struct cam_ipe_device_core_info *core = hw->core_info;
+
+	if (core->cpas_start)
+		cam_ipe_deinit_hw(hw, NULL, 0);
+	cam_cpas_unregister_client(core->cpas_handle);
+	cam_soc_util_release_platform_resource(&hw->soc_info);
+	mutex_destroy(&hw->hw_mutex);
+	kfree(core);
+	kfree(hw);
+	kfree(intf);
+}
+
 static const struct of_device_id cam_ipe_dt_match[] = {
 	{
 		.compatible = "qcom,cam-ipe",
@@ -182,6 +206,7 @@ MODULE_DEVICE_TABLE(of, cam_ipe_dt_match);
 
 static struct platform_driver cam_ipe_driver = {
 	.probe = cam_ipe_probe,
+	.remove = cam_ipe_remove,
 	.driver = {
 		.name = "cam-ipe",
 		.owner = THIS_MODULE,
@@ -190,17 +215,15 @@ static struct platform_driver cam_ipe_driver = {
 	},
 };
 
-static int __init cam_ipe_init_module(void)
+int cam_ipe_init_module(void)
 {
 	return platform_driver_register(&cam_ipe_driver);
 }
 
-static void __exit cam_ipe_exit_module(void)
+void cam_ipe_exit_module(void)
 {
 	platform_driver_unregister(&cam_ipe_driver);
 }
 
-module_init(cam_ipe_init_module);
-module_exit(cam_ipe_exit_module);
 MODULE_DESCRIPTION("CAM IPE driver");
 MODULE_LICENSE("GPL v2");

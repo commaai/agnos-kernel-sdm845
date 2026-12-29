@@ -16,14 +16,12 @@
 #include <linux/dma-direction.h>
 #include <linux/module.h>
 #include <linux/dma-buf.h>
-#include <asm/dma-iommu.h>
 #include <linux/dma-direction.h>
 #include <linux/of_platform.h>
 #include <linux/iommu.h>
 #include <linux/random.h>
 #include <linux/spinlock_types.h>
 #include <linux/mutex.h>
-#include <linux/msm_ion.h>
 
 /*Enum for possible CAM SMMU operations */
 enum cam_smmu_ops_param {
@@ -41,11 +39,11 @@ enum cam_smmu_map_dir {
 	CAM_SMMU_MAP_INVALID
 };
 
+/* The device tree uses these values */
 enum cam_smmu_region_id {
 	CAM_SMMU_REGION_FIRMWARE,
 	CAM_SMMU_REGION_SHARED,
-	CAM_SMMU_REGION_SCRATCH,
-	CAM_SMMU_REGION_IO,
+	CAM_SMMU_REGION_IO = 3,
 	CAM_SMMU_REGION_SECHEAP,
 	CAM_SMMU_REGION_QDSS
 };
@@ -256,55 +254,6 @@ void cam_smmu_unset_client_page_fault_handler(int handle, void *token);
  */
 int cam_smmu_get_iova(int handle, int ion_fd,
 	dma_addr_t *paddr_ptr, size_t *len_ptr);
-
-/**
- * @brief Maps memory from an ION fd into IOVA space
- *
- * @param handle: SMMU handle identifying the secure context bank to map to
- * @param ion_fd: ION fd of memory to map to
- * @param paddr_ptr: Pointer IOVA address that will be returned
- * @param len_ptr: Length of memory mapped
- *
- * @return Status of operation. Negative in case of error. Zero otherwise.
- */
-int cam_smmu_get_stage2_iova(int handle, int ion_fd,
-	dma_addr_t *paddr_ptr, size_t *len_ptr);
-/**
- * @brief Unmaps memory from context bank
- *
- * @param handle: SMMU handle identifying the context bank
- * @param ion_fd: ION fd of memory to unmap
- *
- * @return Status of operation. Negative in case of error. Zero otherwise.
- */
-int cam_smmu_put_iova(int handle, int ion_fd);
-
-/**
- * @brief Maps secure memory for SMMU handle
- *
- * @param handle: SMMU handle identifying secure context bank
- * @param ion_fd: ION fd to map securely
- * @param dir: DMA Direction for the mapping
- * @param client: Ion client passed by caller
- * @param dma_addr: Returned IOVA address after mapping
- * @param len_ptr: Length of memory mapped
- *
- * @return Status of operation. Negative in case of error. Zero otherwise.
- */
-int cam_smmu_map_stage2_iova(int handle,
-	int ion_fd, enum cam_smmu_map_dir dir, struct ion_client *client,
-	ion_phys_addr_t *dma_addr, size_t *len_ptr);
-
-/**
- * @brief Unmaps secure memopry for SMMU handle
- *
- * @param handle: SMMU handle identifying secure context bank
- * @param ion_fd: ION fd to unmap
- *
- * @return Status of operation. Negative in case of error. Zero otherwise.
- */
-int cam_smmu_unmap_stage2_iova(int handle, int ion_fd);
-
 
 /**
  * @brief Allocates firmware for context bank

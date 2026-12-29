@@ -15,6 +15,7 @@
 
 #include <linux/mutex.h>
 #include <linux/dma-buf.h>
+#include <linux/iosys-map.h>
 #include <media/cam_req_mgr.h>
 #include "cam_mem_mgr_api.h"
 
@@ -35,8 +36,12 @@ enum cam_smmu_mapping_client {
 /**
  * struct cam_mem_buf_queue
  *
- * @i_hdl:       ion handle for the buffer
- * @dma_buf:     pointer to the allocated dma_buf in the table
+ * @dma_buf:     pointer to the dma_buf backing this slot (allocated by the
+ *               kernel exporter, or imported from a userspace fd). Replaces
+ *               the downstream ION handle (struct ion_handle *i_hdl):
+ *               mainline dropped ION for dma-buf heaps, so the dma_buf is the
+ *               single canonical reference for both kernel and imported
+ *               buffers.
  * @q_lock:      mutex lock for buffer
  * @hdls:        list of mapped handles
  * @num_hdl:     number of handles
@@ -47,11 +52,12 @@ enum cam_smmu_mapping_client {
  * @flags:       attributes of buffer
  * @vaddr:       IOVA of buffer
  * @kmdvaddr:    Kernel virtual address
+ * @kmap:        iosys_map for the kernel vmap (dma_buf_vmap takes an
+ *               iosys_map; kept here so vunmap can be issued on release)
  * @active:      state of the buffer
  * @is_imported: Flag indicating if buffer is imported from an FD in user space
  */
 struct cam_mem_buf_queue {
-	struct ion_handle *i_hdl;
 	struct dma_buf *dma_buf;
 	struct mutex q_lock;
 	int32_t hdls[CAM_MEM_MMU_MAX_HANDLE];
@@ -63,6 +69,7 @@ struct cam_mem_buf_queue {
 	uint32_t flags;
 	uint64_t vaddr;
 	uint64_t kmdvaddr;
+	struct iosys_map kmap;
 	bool active;
 	bool is_imported;
 };
@@ -70,6 +77,7 @@ struct cam_mem_buf_queue {
 /**
  * struct cam_mem_table
  *
+ * @dev: DMA device used to prepare uncached allocations
  * @m_lock: mutex lock for table
  * @bitmap: bitmap of the mem mgr utility
  * @bits: max bits of the utility
@@ -77,10 +85,10 @@ struct cam_mem_buf_queue {
  * @bufq: array of buffers
  */
 struct cam_mem_table {
+	struct device *dev;
 	struct mutex m_lock;
 	void *bitmap;
 	size_t bits;
-	struct ion_client *client;
 	struct cam_mem_buf_queue bufq[CAM_MEM_BUFQ_MAX];
 };
 
@@ -122,10 +130,11 @@ int cam_mem_mgr_cache_ops(struct cam_mem_cache_ops_cmd *cmd);
 
 /**
  * @brief: Initializes the memory manager
+ * @dev: Request-manager DMA device
  *
  * @return Status of operation. Negative in case of error. Zero otherwise.
  */
-int cam_mem_mgr_init(void);
+int cam_mem_mgr_init(struct device *dev);
 
 /**
  * @brief:  Tears down the memory manager

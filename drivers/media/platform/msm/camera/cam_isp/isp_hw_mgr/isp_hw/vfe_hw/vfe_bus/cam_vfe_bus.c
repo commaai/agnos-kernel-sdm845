@@ -11,7 +11,6 @@
  */
 
 #include "cam_vfe_bus.h"
-#include "cam_vfe_bus_ver1.h"
 #include "cam_vfe_bus_ver2.h"
 #include "cam_debug_util.h"
 

@@ -61,6 +61,7 @@
  * @fmt       :  Formatted string which needs to be print in the log
  *
  */
+__printf(4, 5)
 void cam_debug_log(unsigned int module_id, const char *func, const int line,
 	const char *fmt, ...);
 

@@ -108,9 +108,7 @@ struct cam_res_mgr {
 	uint                  shared_clk_ref_count;
 
 	struct list_head      gpio_res_list;
-	struct list_head      flash_res_list;
 	struct mutex          gpio_res_lock;
-	struct mutex          flash_res_lock;
 	struct mutex          clk_res_lock;
 };
 

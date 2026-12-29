@@ -21,7 +21,7 @@
 #include <linux/i2c.h>
 #include <linux/spi/spi.h>
 #include <linux/regulator/consumer.h>
-#include <linux/clk/qcom.h>
+#include "cam_compat_qcom.h"
 #include <linux/debugfs.h>
 
 #include "cam_io_util.h"
@@ -104,6 +104,25 @@ struct cam_soc_pinctrl_info {
 };
 
 /**
+ * struct cam_gpio:            Description of a single GPIO line by number
+ *
+ * Replaces the legacy <linux/gpio.h> "struct gpio" (removed from mainline). The
+ * Spectra sensor power-sequencer references GPIOs *by number*, indexing into
+ * these parsed tables (cam_gpio_common_tbl[idx].gpio) and then driving them
+ * through the single-integer legacy GPIO API. Keep the same three fields so
+ * the table layout and all .gpio/.flags/.label accessors are unchanged.
+ *
+ * @gpio:   The GPIO number (as parsed from the DT "gpios" property)
+ * @flags:  GPIOF_* configuration flags
+ * @label:  A literal description string for this GPIO
+ */
+struct cam_gpio {
+	unsigned int gpio;
+	unsigned long flags;
+	const char *label;
+};
+
+/**
  * struct cam_soc_gpio_data:   Information about the gpio pins
  *
  * @cam_gpio_common_tbl:       It is list of al the gpios present in gpios node
@@ -113,9 +132,9 @@ struct cam_soc_pinctrl_info {
  * @cam_gpio_req_tbl_size:      It is size of requested gpios
  **/
 struct cam_soc_gpio_data {
-	struct gpio *cam_gpio_common_tbl;
+	struct cam_gpio *cam_gpio_common_tbl;
 	uint8_t cam_gpio_common_tbl_size;
-	struct gpio *cam_gpio_req_tbl;
+	struct cam_gpio *cam_gpio_req_tbl;
 	uint8_t cam_gpio_req_tbl_size;
 };
 
@@ -129,7 +148,7 @@ struct cam_soc_gpio_data {
  * @index:                  Instance id for the camera device
  * @dev_name:               Device Name
  * @irq_name:               Name of the irq associated with the device
- * @irq_line:               Irq resource
+ * @irq_line:               Irq number (0 == none; from platform_get_irq_byname)
  * @irq_data:               Private data that is passed when IRQ is requested
  * @num_mem_block:          Number of entry in the "reg-names"
  * @mem_block_name:         Array of the reg block name
@@ -156,6 +175,8 @@ struct cam_soc_gpio_data {
  * @clk_rate:               2D array of clock rates representing clock rate
  *                          values at different vote levels
  * @src_clk_idx:            Source clock index that is rate-controllable
+ * @opp_token:              OPP config token while the source clock is scaled
+ *                          through the device's OPP table, else 0
  * @clk_level_valid:        Indicates whether corresponding level is valid
  * @gpio_data:              Pointer to gpio info
  * @pinctrl_info:           Pointer to pinctrl info
@@ -171,7 +192,13 @@ struct cam_hw_soc_info {
 	uint32_t                        index;
 	const char                     *dev_name;
 	const char                     *irq_name;
-	struct resource                *irq_line;
+	/*
+	 * DT IRQs are no longer exposed as IORESOURCE_IRQ platform
+	 * resources, so platform_get_resource_byname(IORESOURCE_IRQ) returns NULL.
+	 * Store the resolved IRQ number from platform_get_irq_byname() instead.
+	 * 0 means "no irq" (matches the legacy NULL-irq_line sentinel checks).
+	 */
+	int                            irq_line;
 	void                           *irq_data;
 
 	uint32_t                        num_mem_block;
@@ -198,6 +225,7 @@ struct cam_hw_soc_info {
 	struct clk                     *clk[CAM_SOC_MAX_CLK];
 	int32_t                         clk_rate[CAM_MAX_VOTE][CAM_SOC_MAX_CLK];
 	int32_t                         src_clk_idx;
+	int                             opp_token;
 	bool                            clk_level_valid[CAM_MAX_VOTE];
 
 	struct cam_soc_gpio_data       *gpio_data;
@@ -649,4 +677,5 @@ uint32_t cam_soc_util_get_soc_id(void);
  * @return           HW id
  */
 uint32_t cam_soc_util_get_hw_revision_node(struct cam_hw_soc_info *soc_info);
+int cam_soc_util_get_gpio(struct device_node *node, int index);
 #endif /* _CAM_SOC_UTIL_H_ */

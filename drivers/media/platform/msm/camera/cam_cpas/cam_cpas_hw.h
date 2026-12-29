@@ -13,6 +13,8 @@
 #ifndef _CAM_CPAS_HW_H_
 #define _CAM_CPAS_HW_H_
 
+#include <linux/interconnect.h>
+
 #include "cam_cpas_api.h"
 #include "cam_cpas_hw_intf.h"
 #include "cam_common_util.h"
@@ -113,12 +115,7 @@ struct cam_cpas_client {
 /**
  * struct cam_cpas_bus_client : Bus client information
  *
- * @src: Bus master/src id
- * @dst: Bus slave/dst id
- * @pdata: Bus pdata information
- * @client_id: Bus client id
- * @num_usecases: Number of use cases for this client
- * @num_paths: Number of paths for this client
+ * @icc_path: Interconnect path for this client (NULL if the DT has none)
  * @curr_vote_level: current voted index
  * @dyn_vote: Whether dynamic voting enabled
  * @lock: Mutex lock used while voting on this client
@@ -127,12 +124,7 @@ struct cam_cpas_client {
  *
  */
 struct cam_cpas_bus_client {
-	int src;
-	int dst;
-	struct msm_bus_scale_pdata *pdata;
-	uint32_t client_id;
-	int num_usecases;
-	int num_paths;
+	struct icc_path *icc_path;
 	unsigned int curr_vote_level;
 	bool dyn_vote;
 	struct mutex lock;
@@ -200,7 +192,6 @@ struct cam_cpas {
 	wait_queue_head_t irq_count_wq;
 };
 
-int cam_camsstop_get_internal_ops(struct cam_cpas_internal_ops *internal_ops);
 int cam_cpastop_get_internal_ops(struct cam_cpas_internal_ops *internal_ops);
 
 int cam_cpas_util_reg_update(struct cam_hw_info *cpas_hw,

@@ -14,7 +14,6 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/module.h>
-#include <linux/ion.h>
 #include <linux/iommu.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
@@ -132,7 +131,7 @@ int cam_cdm_get_caps(void *hw_priv,
 	return -EINVAL;
 }
 
-int cam_cdm_find_free_client_slot(struct cam_cdm *hw)
+static int cam_cdm_find_free_client_slot(struct cam_cdm *hw)
 {
 	int i;
 
