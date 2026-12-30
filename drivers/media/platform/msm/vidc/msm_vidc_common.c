@@ -2239,31 +2239,27 @@ void msm_comm_session_clean(struct msm_vidc_inst *inst)
 {
 	int rc = 0;
 	struct hfi_device *hdev = NULL;
-	struct hal_session *session;
 
 	if (!inst || !inst->core || !inst->core->device) {
 		dprintk(VIDC_ERR, "%s invalid params\n", __func__);
 		return;
 	}
+	if (!inst->session) {
+		dprintk(VIDC_DBG, "%s: inst %pK session already cleaned\n",
+			__func__, inst);
+		return;
+	}
 
 	hdev = inst->core->device;
 	mutex_lock(&inst->lock);
-	session = inst->session;
-	if (!session) {
-		dprintk(VIDC_DBG, "%s: inst %pK session already cleaned\n",
-			__func__, inst);
-		mutex_unlock(&inst->lock);
-		return;
-	}
 	dprintk(VIDC_DBG, "%s: inst %pK\n", __func__, inst);
-	rc = call_hfi_op(hdev, session_clean, session);
+	rc = call_hfi_op(hdev, session_clean,
+			(void *)inst->session);
 	if (rc) {
 		dprintk(VIDC_ERR,
 			"Session clean failed :%pK\n", inst);
 	}
 	inst->session = NULL;
-	/* Other threads can still have the pointer, so it goes with inst */
-	list_add(&session->list, &inst->old_sessions);
 	mutex_unlock(&inst->lock);
 }
 

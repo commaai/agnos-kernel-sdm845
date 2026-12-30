@@ -1691,8 +1691,6 @@ void *msm_vidc_open(int core_id, int session_type, struct file *filp)
 	INIT_MSM_VIDC_LIST(&inst->etb_data);
 	INIT_MSM_VIDC_LIST(&inst->fbd_data);
 
-	INIT_LIST_HEAD(&inst->old_sessions);
-
 	kref_init(&inst->kref);
 
 	inst->session_type = session_type;
@@ -1883,7 +1881,6 @@ static void msm_vidc_cleanup_instance(struct msm_vidc_inst *inst)
 int msm_vidc_destroy(struct msm_vidc_inst *inst)
 {
 	struct msm_vidc_core *core;
-	struct hal_session *session, *next;
 	int i = 0;
 
 	if (!inst || !inst->core) {
@@ -1905,9 +1902,6 @@ int msm_vidc_destroy(struct msm_vidc_inst *inst)
 		vb2_queue_release(&inst->bufq[i].vb2_bufq);
 
 	msm_comm_ctrl_deinit(inst);
-
-	list_for_each_entry_safe(session, next, &inst->old_sessions, list)
-		kfree(session);
 
 	DEINIT_MSM_VIDC_LIST(&inst->scratchbufs);
 	DEINIT_MSM_VIDC_LIST(&inst->persistbufs);

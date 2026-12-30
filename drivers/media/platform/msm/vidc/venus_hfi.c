@@ -1500,6 +1500,9 @@ static void __session_clean(struct hal_session *session)
 			break;
 		}
 	}
+	/* Poison the session handle with zeros */
+	*session = (struct hal_session){ {0} };
+	kfree(session);
 }
 
 static int venus_hfi_session_clean(void *session)
@@ -1579,7 +1582,6 @@ static int venus_hfi_session_init(void *device, void *session_id,
 err_session_init_fail:
 	if (s)
 		__session_clean(s);
-	kfree(s);
 	*new_session = NULL;
 	mutex_unlock(&dev->lock);
 	return -EINVAL;
