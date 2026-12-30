@@ -2939,12 +2939,6 @@ int msm_comm_check_core_init(struct msm_vidc_core *core)
 				core->id, core->state);
 		goto exit;
 	}
-	/* An error of another session can shut it down before we get here */
-	if (core->state == VIDC_CORE_UNINIT) {
-		dprintk(VIDC_ERR, "Video core: %d was shut down\n", core->id);
-		rc = -EIO;
-		goto exit;
-	}
 	dprintk(VIDC_DBG, "Waiting for SYS_INIT_DONE\n");
 	rc = wait_for_completion_timeout(
 		&core->completions[SYS_MSG_INDEX(HAL_SYS_INIT_DONE)],
@@ -3008,8 +3002,6 @@ static int msm_comm_init_core(struct msm_vidc_inst *inst)
 		}
 	}
 	dprintk(VIDC_DBG, "%s: core %pK\n", __func__, core);
-	/* Nobody may have waited for the last one */
-	reinit_completion(&core->completions[SYS_MSG_INDEX(HAL_SYS_INIT_DONE)]);
 	rc = call_hfi_op(hdev, core_init, hdev->hfi_device_data);
 	if (rc) {
 		dprintk(VIDC_ERR, "Failed to init core, id = %d\n",
