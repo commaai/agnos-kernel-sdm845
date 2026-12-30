@@ -182,7 +182,7 @@ static int __hand_off_regulators(struct venus_hfi_device *device)
 
 	return rc;
 err_reg_handoff_failed:
-	venus_hfi_for_each_regulator_reverse_continue(device, rinfo, c - 1)
+	venus_hfi_for_each_regulator_reverse_continue(device, rinfo, c)
 		__acquire_regulator(rinfo);
 
 	return rc;
@@ -2717,7 +2717,7 @@ static inline int __prepare_enable_clks(struct venus_hfi_device *device)
 	return rc;
 
 fail_clk_enable:
-	venus_hfi_for_each_clock_reverse_continue(device, cl, c - 1) {
+	venus_hfi_for_each_clock_reverse_continue(device, cl, c) {
 		dprintk(VIDC_ERR, "Clock: %s disable and unprepare\n",
 			cl->name);
 		clk_disable_unprepare(cl->clk);
@@ -2866,7 +2866,7 @@ static int __enable_regulators(struct venus_hfi_device *device)
 	return 0;
 
 err_reg_enable_failed:
-	venus_hfi_for_each_regulator_reverse_continue(device, rinfo, c - 1)
+	venus_hfi_for_each_regulator_reverse_continue(device, rinfo, c)
 		__disable_regulator(rinfo);
 
 	return rc;
