@@ -31,12 +31,12 @@ struct crm_workq_task *cam_req_mgr_workq_get_task(
 	struct cam_req_mgr_core_workq *workq)
 {
 	struct crm_workq_task *task = NULL;
-	unsigned long flags;
+	unsigned long flags = 0;
 
 	if (!workq)
 		return NULL;
 
-	spin_lock_irqsave(&workq->lock, flags);
+	WORKQ_ACQUIRE_LOCK(workq, flags);
 	if (list_empty(&workq->task.empty_head))
 		goto end;
 
@@ -48,7 +48,7 @@ struct crm_workq_task *cam_req_mgr_workq_get_task(
 	}
 
 end:
-	spin_unlock_irqrestore(&workq->lock, flags);
+	WORKQ_RELEASE_LOCK(workq, flags);
 
 	return task;
 }
@@ -57,17 +57,17 @@ static void cam_req_mgr_workq_put_task(struct crm_workq_task *task)
 {
 	struct cam_req_mgr_core_workq *workq =
 		(struct cam_req_mgr_core_workq *)task->parent;
-	unsigned long flags;
+	unsigned long flags = 0;
 
 	list_del_init(&task->entry);
 	task->cancel = 0;
 	task->process_cb = NULL;
 	task->priv = NULL;
-	spin_lock_irqsave(&workq->lock, flags);
+	WORKQ_ACQUIRE_LOCK(workq, flags);
 	list_add_tail(&task->entry,
 		&workq->task.empty_head);
 	atomic_add(1, &workq->task.free_cnt);
-	spin_unlock_irqrestore(&workq->lock, flags);
+	WORKQ_RELEASE_LOCK(workq, flags);
 }
 
 /**
@@ -100,7 +100,7 @@ static void cam_req_mgr_process_workq(struct work_struct *w)
 	struct cam_req_mgr_core_workq *workq = NULL;
 	struct crm_workq_task         *task;
 	int32_t                        i = CRM_TASK_PRIORITY_0;
-	unsigned long                  flags;
+	unsigned long                  flags = 0;
 
 	if (!w) {
 		CAM_ERR(CAM_CRM, "NULL task pointer can not schedule");
@@ -110,19 +110,19 @@ static void cam_req_mgr_process_workq(struct work_struct *w)
 		container_of(w, struct cam_req_mgr_core_workq, work);
 
 	while (i < CRM_TASK_PRIORITY_MAX) {
-		spin_lock_irqsave(&workq->lock, flags);
+		WORKQ_ACQUIRE_LOCK(workq, flags);
 		while (!list_empty(&workq->task.process_head[i])) {
 			task = list_first_entry(&workq->task.process_head[i],
 				struct crm_workq_task, entry);
 			atomic_sub(1, &workq->task.pending_cnt);
 			list_del_init(&task->entry);
-			spin_unlock_irqrestore(&workq->lock, flags);
+			WORKQ_RELEASE_LOCK(workq, flags);
 			cam_req_mgr_process_task(task);
 			CAM_DBG(CAM_CRM, "processed task %pK free_cnt %d",
 				task, atomic_read(&workq->task.free_cnt));
-			spin_lock_irqsave(&workq->lock, flags);
+			WORKQ_ACQUIRE_LOCK(workq, flags);
 		}
-		spin_unlock_irqrestore(&workq->lock, flags);
+		WORKQ_RELEASE_LOCK(workq, flags);
 		i++;
 	}
 }
@@ -132,7 +132,7 @@ int cam_req_mgr_workq_enqueue_task(struct crm_workq_task *task,
 {
 	int rc = 0;
 	struct cam_req_mgr_core_workq *workq = NULL;
-	unsigned long flags;
+	unsigned long flags = 0;
 
 	if (!task) {
 		CAM_WARN(CAM_CRM, "NULL task pointer can not schedule");
@@ -157,10 +157,10 @@ int cam_req_mgr_workq_enqueue_task(struct crm_workq_task *task,
 		(prio < CRM_TASK_PRIORITY_MAX && prio >= CRM_TASK_PRIORITY_0)
 		? prio : CRM_TASK_PRIORITY_0;
 
-	spin_lock_irqsave(&workq->lock, flags);
+	WORKQ_ACQUIRE_LOCK(workq, flags);
 		if (!workq->job) {
 			rc = -EINVAL;
-			spin_unlock_irqrestore(&workq->lock, flags);
+			WORKQ_RELEASE_LOCK(workq, flags);
 			goto end;
 		}
 
@@ -172,13 +172,14 @@ int cam_req_mgr_workq_enqueue_task(struct crm_workq_task *task,
 		task, atomic_read(&workq->task.pending_cnt));
 
 	queue_work(workq->job, &workq->work);
-	spin_unlock_irqrestore(&workq->lock, flags);
+	WORKQ_RELEASE_LOCK(workq, flags);
 end:
 	return rc;
 }
 
 int cam_req_mgr_workq_create(char *name, int32_t num_tasks,
-	struct cam_req_mgr_core_workq **workq, int flags)
+	struct cam_req_mgr_core_workq **workq, enum crm_workq_context in_irq,
+	int flags)
 {
 	int32_t i, wq_flags = WQ_PERCPU, max_active_tasks = 0;
 	struct crm_workq_task  *task;
@@ -212,9 +213,9 @@ int cam_req_mgr_workq_create(char *name, int32_t num_tasks,
 
 		/* Workq attributes initialization */
 		INIT_WORK(&crm_workq->work, cam_req_mgr_process_workq);
-		spin_lock_init(&crm_workq->lock);
+		spin_lock_init(&crm_workq->lock_bh);
 		CAM_DBG(CAM_CRM, "LOCK_DBG workq %s lock %pK",
-			name, &crm_workq->lock);
+			name, &crm_workq->lock_bh);
 
 		/* Task attributes initialization */
 		atomic_set(&crm_workq->task.pending_cnt, 0);
@@ -222,6 +223,7 @@ int cam_req_mgr_workq_create(char *name, int32_t num_tasks,
 		for (i = CRM_TASK_PRIORITY_0; i < CRM_TASK_PRIORITY_MAX; i++)
 			INIT_LIST_HEAD(&crm_workq->task.process_head[i]);
 		INIT_LIST_HEAD(&crm_workq->task.empty_head);
+		crm_workq->in_irq = in_irq;
 		crm_workq->task.num_task = num_tasks;
 		crm_workq->task.pool = (struct crm_workq_task *)
 			kzalloc(sizeof(struct crm_workq_task) *
@@ -252,18 +254,18 @@ int cam_req_mgr_workq_create(char *name, int32_t num_tasks,
 
 void cam_req_mgr_workq_destroy(struct cam_req_mgr_core_workq **crm_workq)
 {
-	unsigned long flags;
+	unsigned long flags = 0;
 	struct workqueue_struct   *job;
 	CAM_DBG(CAM_CRM, "destroy workque %pK", crm_workq);
 	if (*crm_workq) {
-		spin_lock_irqsave(&(*crm_workq)->lock, flags);
+		WORKQ_ACQUIRE_LOCK(*crm_workq, flags);
 		if ((*crm_workq)->job) {
 			job = (*crm_workq)->job;
 			(*crm_workq)->job = NULL;
-			spin_unlock_irqrestore(&(*crm_workq)->lock, flags);
+			WORKQ_RELEASE_LOCK(*crm_workq, flags);
 			destroy_workqueue(job);
 		} else
-			spin_unlock_irqrestore(&(*crm_workq)->lock, flags);
+			WORKQ_RELEASE_LOCK(*crm_workq, flags);
 		kfree((*crm_workq)->task.pool);
 		kfree(*crm_workq);
 		*crm_workq = NULL;
