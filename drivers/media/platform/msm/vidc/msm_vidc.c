@@ -1697,11 +1697,6 @@ void *msm_vidc_open(int core_id, int session_type, struct file *filp)
 	if (rc)
 		goto fail_bufq_capture;
 
-	/* For the default codec, until S_FMT picks one */
-	rc = msm_comm_init_clocks_and_bus_data(inst);
-	if (rc)
-		goto fail_bufq_capture;
-
 	rc = vb2_bufq_init(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
 			session_type);
 	if (rc) {

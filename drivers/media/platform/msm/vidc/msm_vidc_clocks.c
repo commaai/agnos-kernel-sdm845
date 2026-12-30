@@ -931,8 +931,7 @@ int msm_comm_init_clocks_and_bus_data(struct msm_vidc_inst *inst)
 		}
 	}
 
-	/* The entry of the last codec stays, others read it at any time */
-	if (j == count) {
+	if (!inst->clk_data.entry) {
 		dprintk(VIDC_ERR, "%s No match found\n", __func__);
 		rc = -EINVAL;
 	}
