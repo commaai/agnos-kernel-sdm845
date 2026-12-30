@@ -1061,17 +1061,6 @@ fail_start:
 	return rc;
 }
 
-/* vb2 wants everything back before start or stop streaming returns */
-static void return_vb2_buffers(struct vb2_queue *q, enum vb2_buffer_state state)
-{
-	struct vb2_buffer *vb, *next;
-
-	list_for_each_entry_safe(vb, next, &q->queued_list, queued_entry) {
-		if (vb->state == VB2_BUF_STATE_ACTIVE)
-			vb2_buffer_done(vb, state);
-	}
-}
-
 static int msm_vidc_start_streaming(struct vb2_queue *q, unsigned int count)
 {
 	struct msm_vidc_inst *inst;
@@ -1156,7 +1145,6 @@ stream_start_failed:
 			kref_put_mbuf(temp);
 		}
 		mutex_unlock(&inst->registeredbufs.lock);
-		return_vb2_buffers(q, VB2_BUF_STATE_QUEUED);
 	}
 	return rc;
 }
@@ -1205,8 +1193,6 @@ static void msm_vidc_stop_streaming(struct vb2_queue *q)
 		rc = -EINVAL;
 		break;
 	}
-
-	return_vb2_buffers(q, VB2_BUF_STATE_ERROR);
 
 	msm_comm_scale_clocks_and_bus(inst);
 
