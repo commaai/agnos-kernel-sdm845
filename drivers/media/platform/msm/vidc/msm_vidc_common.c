@@ -1741,7 +1741,7 @@ static void handle_event_change(enum hal_command_response cmd, void *data)
 			dprintk(VIDC_ERR,
 				"Failed : No buffer requirements : %x\n",
 					HAL_BUFFER_OUTPUT);
-			goto err_no_bufreq;
+			return;
 		}
 
 		bufreq->buffer_count_min = event_notify->capture_buf_count;
@@ -1752,7 +1752,7 @@ static void handle_event_change(enum hal_command_response cmd, void *data)
 			dprintk(VIDC_ERR,
 				"Failed : No buffer requirements : %x\n",
 					HAL_BUFFER_OUTPUT2);
-			goto err_no_bufreq;
+			return;
 		}
 
 		bufreq->buffer_count_min = event_notify->capture_buf_count;
@@ -1764,7 +1764,7 @@ static void handle_event_change(enum hal_command_response cmd, void *data)
 			dprintk(VIDC_ERR,
 				"Failed : No buffer requirements : %x\n",
 					HAL_BUFFER_OUTPUT);
-			goto err_no_bufreq;
+			return;
 		}
 		bufreq->buffer_count_min = event_notify->capture_buf_count;
 	}
@@ -1794,11 +1794,6 @@ static void handle_event_change(enum hal_command_response cmd, void *data)
 	}
 
 err_bad_event:
-	put_inst(inst);
-	return;
-
-err_no_bufreq:
-	mutex_unlock(&inst->lock);
 	put_inst(inst);
 }
 
