@@ -1297,7 +1297,7 @@ int msm_vdec_s_ext_ctrl(struct msm_vidc_inst *inst,
 		case V4L2_CID_MPEG_VIDC_VIDEO_CONCEAL_COLOR_8BIT:
 			conceal_color.conceal_color_8bit = ext_control[i].value;
 			i++;
-			switch (i < ctrl->count ? ext_control[i].id : 0) {
+			switch (ext_control[i].id) {
 			case V4L2_CID_MPEG_VIDC_VIDEO_CONCEAL_COLOR_10BIT:
 				conceal_color.conceal_color_10bit =
 					ext_control[i].value;
