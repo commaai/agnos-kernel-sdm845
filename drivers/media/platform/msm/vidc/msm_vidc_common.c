@@ -354,8 +354,7 @@ int msm_comm_hal_to_v4l2(int id, int value)
 	}
 
 unknown_value:
-	/* Not a warning: the firmware sends a stream's HEVC level without a tier */
-	dprintk(VIDC_DBG, "No V4L2 value for control %x, %d\n", id, value);
+	dprintk(VIDC_WARN, "Unknown control (%x, %d)\n", id, value);
 	return -EINVAL;
 }
 

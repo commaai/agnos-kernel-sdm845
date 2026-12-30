@@ -545,20 +545,14 @@ int cam_mem_get_io_buf(int32_t buf_handle, int32_t mmu_handle,
 	}
 
 	idx = CAM_MEM_MGR_GET_HDL_IDX(buf_handle);
-	if (idx >= CAM_MEM_BUFQ_MAX || idx <= 0) {
-		CAM_ERR(CAM_MEM, "io buf %x invalid index %d", buf_handle, idx);
+	if (idx >= CAM_MEM_BUFQ_MAX || idx <= 0)
 		return -EINVAL;
-	}
 
-	if (!tbl.bufq[idx].active) {
-		CAM_ERR(CAM_MEM, "io buf %x inactive index %d", buf_handle, idx);
+	if (!tbl.bufq[idx].active)
 		return -EINVAL;
-	}
 
 	mutex_lock(&tbl.bufq[idx].q_lock);
 	if (buf_handle != tbl.bufq[idx].buf_handle) {
-		CAM_ERR(CAM_MEM, "io buf %x index %d holds %x",
-			buf_handle, idx, tbl.bufq[idx].buf_handle);
 		rc = -EINVAL;
 		goto handle_mismatch;
 	}
