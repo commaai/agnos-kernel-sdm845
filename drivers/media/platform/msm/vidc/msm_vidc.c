@@ -481,22 +481,6 @@ int msm_vidc_qbuf(void *instance, struct v4l2_buffer *b)
 		return -EINVAL;
 	}
 
-	q = msm_comm_get_vb2q(inst, b->type);
-	if (!q) {
-		dprintk(VIDC_ERR,
-			"Failed to find buffer queue for type = %d\n", b->type);
-		return -EINVAL;
-	}
-
-	/* The code below allocates memory for each index it hasn't seen yet */
-	mutex_lock(&q->lock);
-	rc = vb2_get_buffer(&q->vb2_bufq, b->index) ? 0 : -EINVAL;
-	mutex_unlock(&q->lock);
-	if (rc) {
-		dprintk(VIDC_ERR, "%s: no buffer %u\n", __func__, b->index);
-		return rc;
-	}
-
 	for (i = 0; i < b->length; i++) {
 		b->m.planes[i].m.fd = b->m.planes[i].reserved[0];
 		b->m.planes[i].data_offset = b->m.planes[i].reserved[1];
@@ -522,6 +506,13 @@ int msm_vidc_qbuf(void *instance, struct v4l2_buffer *b)
 	tag_data.input_tag = b->m.planes[0].reserved[5];
 	tag_data.output_tag = b->m.planes[0].reserved[6];
 	msm_comm_store_tags(inst, &tag_data);
+
+	q = msm_comm_get_vb2q(inst, b->type);
+	if (!q) {
+		dprintk(VIDC_ERR,
+			"Failed to find buffer queue for type = %d\n", b->type);
+		return -EINVAL;
+	}
 
 	mutex_lock(&q->lock);
 	rc = vb2_qbuf(&q->vb2_bufq, NULL, b);
