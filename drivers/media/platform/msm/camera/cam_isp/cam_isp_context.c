@@ -171,7 +171,7 @@ static int __cam_isp_ctx_enqueue_init_request(
 	spin_lock_bh(&ctx->lock);
 	if (list_empty(&ctx->pending_req_list)) {
 		list_add_tail(&req->list, &ctx->pending_req_list);
-		CAM_DBG(CAM_ISP, "INIT packet added req id= %llu",
+		CAM_DBG(CAM_ISP, "INIT packet added req id= %d",
 			req->request_id);
 		goto end;
 	}

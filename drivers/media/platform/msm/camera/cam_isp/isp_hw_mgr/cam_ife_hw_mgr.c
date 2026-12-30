@@ -2474,7 +2474,7 @@ static int cam_isp_blob_clock_update(
 	ctx = prepare->ctxt_to_hw_map;
 
 	CAM_DBG(CAM_PERF,
-		"usage=%u left_clk= %llu right_clk=%llu",
+		"usage=%u left_clk= %lu right_clk=%lu",
 		clock_config->usage_type,
 		clock_config->left_pix_hz,
 		clock_config->right_pix_hz);

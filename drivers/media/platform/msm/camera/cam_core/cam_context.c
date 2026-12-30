@@ -504,7 +504,7 @@ void cam_context_putref(struct cam_context *ctx)
 {
 	kref_put(&ctx->refcount, cam_node_put_ctxt_to_free_list);
 	CAM_DBG(CAM_CORE,
-		"ctx device hdl %d, ref count %d, dev_name %s",
+		"ctx device hdl %ld, ref count %d, dev_name %s",
 		ctx->dev_hdl, kref_read(&ctx->refcount),
 		ctx->dev_name);
 }
@@ -516,7 +516,7 @@ void cam_context_getref(struct cam_context *ctx)
 		WARN(1, "cam_context_getref fail\n");
 	}
 	CAM_DBG(CAM_CORE,
-		"ctx device hdl %d, ref count %d, dev_name %s",
+		"ctx device hdl %ld, ref count %d, dev_name %s",
 		ctx->dev_hdl, kref_read(&ctx->refcount),
 		ctx->dev_name);
 }

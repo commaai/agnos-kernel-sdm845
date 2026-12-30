@@ -15,11 +15,6 @@
 
 #include "cam_debug_util.h"
 
-/*
- * Per-module CAM_DBG() mask (bitfield of the CAM_* module ids). Off by default;
- * enable at runtime via /sys/module/spectra_camera/parameters/debug_mdl, e.g.
- * `echo 0x3FFFFFF > .../debug_mdl` for all modules.
- */
 static uint debug_mdl;
 module_param(debug_mdl, uint, 0644);
 
@@ -117,13 +112,13 @@ void cam_debug_log(unsigned int module_id, const char *func, const int line,
 	char str_buffer[STR_BUFFER_MAX_LENGTH];
 	va_list args;
 
-	if (!(debug_mdl & module_id))
-		return;
-
 	va_start(args, fmt);
-	vsnprintf(str_buffer, STR_BUFFER_MAX_LENGTH, fmt, args);
-	va_end(args);
 
-	pr_info("CAM_DBG: %s: %s: %d: %s\n",
-		cam_get_module_name(module_id), func, line, str_buffer);
+	if (debug_mdl & module_id) {
+		vsnprintf(str_buffer, STR_BUFFER_MAX_LENGTH, fmt, args);
+		pr_info("CAM_DBG: %s: %s: %d: %s\n",
+			cam_get_module_name(module_id),
+			func, line, str_buffer);
+		va_end(args);
+	}
 }
