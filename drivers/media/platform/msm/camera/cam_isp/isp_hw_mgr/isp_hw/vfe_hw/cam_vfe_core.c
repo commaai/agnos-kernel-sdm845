@@ -361,8 +361,6 @@ int cam_vfe_reset(void *hw_priv, void *reset_core_args, uint32_t arg_size)
 	struct cam_hw_info                *vfe_hw  = hw_priv;
 	struct cam_hw_soc_info            *soc_info = NULL;
 	struct cam_vfe_hw_core_info       *core_info = NULL;
-	void __iomem                      *irq_mask0_reg;
-	uint32_t                           irq_mask0;
 	int rc;
 
 	CAM_DBG(CAM_ISP, "Enter");
@@ -374,15 +372,6 @@ int cam_vfe_reset(void *hw_priv, void *reset_core_args, uint32_t arg_size)
 
 	soc_info = &vfe_hw->soc_info;
 	core_info = (struct cam_vfe_hw_core_info *)vfe_hw->core_info;
-
-	/*
-	 * The top reset masks every IRQ but reset done. A reset that keeps
-	 * the registers runs on a core that is still in use, whose bus IRQ
-	 * is only subscribed at init, so put the mask back afterwards.
-	 */
-	irq_mask0_reg = soc_info->reg_map[VFE_CORE_BASE_IDX].mem_base +
-		core_info->vfe_hw_info->irq_reg_info->irq_reg_set[0].mask_reg_offset;
-	irq_mask0 = cam_io_r_mb(irq_mask0_reg);
 
 	core_info->irq_payload.core_index = soc_info->index;
 	core_info->irq_payload.mem_base =
@@ -416,10 +405,6 @@ int cam_vfe_reset(void *hw_priv, void *reset_core_args, uint32_t arg_size)
 		core_info->vfe_irq_controller, core_info->irq_handle);
 	if (rc)
 		CAM_ERR(CAM_ISP, "Error! Unsubscribe failed");
-
-	if (reset_core_args &&
-		*(uint32_t *)reset_core_args == CAM_VFE_HW_RESET_HW)
-		cam_io_w_mb(irq_mask0, irq_mask0_reg);
 
 	CAM_DBG(CAM_ISP, "Exit");
 	return rc;

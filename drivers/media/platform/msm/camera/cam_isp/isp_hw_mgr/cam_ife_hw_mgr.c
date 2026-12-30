@@ -2198,18 +2198,6 @@ static int cam_ife_mgr_start_hw(void *hw_mgr_priv, void *start_hw_args)
 
 start_only:
 
-	/*
-	 * Restart after a flush: an RDI write master that saw an unbounded
-	 * frame (two frame starts without a frame end) keeps receiving SOFs
-	 * but never signals buf done again, and stopping/starting the
-	 * resources does not clear it. Reset the core so it starts clean.
-	 */
-	if (start_isp->start_only && ctx->is_rdi_only_context) {
-		for (i = 0; i < ctx->num_base; i++)
-			cam_ife_mgr_reset_vfe_hw(&g_ife_hw_mgr,
-				ctx->base[i].idx);
-	}
-
 	CAM_DBG(CAM_ISP, "start cdm interface");
 	rc = cam_cdm_stream_on(ctx->cdm_handle);
 	if (rc) {
