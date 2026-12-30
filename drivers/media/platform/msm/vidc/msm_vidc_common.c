@@ -2989,7 +2989,6 @@ static int msm_comm_init_core(struct msm_vidc_inst *inst)
 				core->id, core->state);
 		goto core_already_inited;
 	}
-	/* These stay after a failure, a late response can still read them */
 	if (!core->capabilities) {
 		core->capabilities = kzalloc(VIDC_MAX_SESSIONS *
 				sizeof(struct msm_vidc_capability), GFP_KERNEL);
@@ -2998,8 +2997,12 @@ static int msm_comm_init_core(struct msm_vidc_inst *inst)
 				"%s: failed to allocate capabilities\n",
 				__func__);
 			rc = -ENOMEM;
-			goto fail_core_init;
+			goto fail_cap_alloc;
 		}
+	} else {
+		dprintk(VIDC_WARN,
+			"%s: capabilities memory is expected to be freed\n",
+			__func__);
 	}
 	dprintk(VIDC_DBG, "%s: core %pK\n", __func__, core);
 	rc = call_hfi_op(hdev, core_init, hdev->hfi_device_data);
@@ -3019,6 +3022,9 @@ core_already_inited:
 	return rc;
 
 fail_core_init:
+	kfree(core->capabilities);
+fail_cap_alloc:
+	core->capabilities = NULL;
 	core->state = VIDC_CORE_UNINIT;
 	mutex_unlock(&core->lock);
 	return rc;
