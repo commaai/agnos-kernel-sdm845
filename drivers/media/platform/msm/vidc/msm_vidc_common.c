@@ -2295,7 +2295,6 @@ static void handle_session_close(enum hal_command_response cmd, void *data)
 	put_inst(inst);
 }
 
-/* The result is good for as long as the caller holds the port's bufq.lock */
 struct vb2_buffer *msm_comm_get_vb_using_vidc_buffer(
 		struct msm_vidc_inst *inst, struct msm_vidc_buffer *mbuf)
 {
@@ -2316,6 +2315,7 @@ struct vb2_buffer *msm_comm_get_vb_using_vidc_buffer(
 	}
 
 	q = &inst->bufq[port].vb2_bufq;
+	mutex_lock(&inst->bufq[port].lock);
 	found = false;
 	list_for_each_entry(vb, &q->queued_list, queued_entry) {
 		if (vb->state != VB2_BUF_STATE_ACTIVE)
@@ -2325,6 +2325,7 @@ struct vb2_buffer *msm_comm_get_vb_using_vidc_buffer(
 			break;
 		}
 	}
+	mutex_unlock(&inst->bufq[port].lock);
 	if (!found) {
 		print_vidc_buffer(VIDC_ERR, "vb2 not found for", inst, mbuf);
 		return NULL;
@@ -2354,7 +2355,9 @@ int msm_comm_vb2_buffer_done(struct msm_vidc_inst *inst,
 		return -EINVAL;
 	}
 
+	mutex_lock(&inst->bufq[port].lock);
 	vb2_buffer_done(vb, VB2_BUF_STATE_DONE);
+	mutex_unlock(&inst->bufq[port].lock);
 
 	return 0;
 }
@@ -2438,8 +2441,6 @@ static void handle_ebd(enum hal_command_response cmd, void *data)
 			__func__, planes[0], planes[1]);
 		goto exit;
 	}
-	/* Keeps vb2 from being freed. It goes before registeredbufs.lock */
-	mutex_lock(&inst->bufq[OUTPUT_PORT].lock);
 	vb2 = msm_comm_get_vb_using_vidc_buffer(inst, mbuf);
 
 	/*
@@ -2504,7 +2505,6 @@ static void handle_ebd(enum hal_command_response cmd, void *data)
 	 */
 	msm_comm_put_vidc_buffer(inst, mbuf);
 	msm_comm_vb2_buffer_done(inst, vb2);
-	mutex_unlock(&inst->bufq[OUTPUT_PORT].lock);
 	msm_vidc_debugfs_update(inst, MSM_VIDC_DEBUGFS_EVENT_EBD);
 	kref_put_mbuf(mbuf);
 exit:
@@ -2592,8 +2592,6 @@ static void handle_fbd(enum hal_command_response cmd, void *data)
 				__func__, planes[0], planes[1]);
 			goto exit;
 		}
-		/* Keeps vb2 from being freed. It goes before registeredbufs.lock */
-		mutex_lock(&inst->bufq[CAPTURE_PORT].lock);
 		vb2 = msm_comm_get_vb_using_vidc_buffer(inst, mbuf);
 	} else {
 		if (handle_multi_stream_buffers(inst,
@@ -2719,7 +2717,6 @@ static void handle_fbd(enum hal_command_response cmd, void *data)
 	 */
 	msm_comm_put_vidc_buffer(inst, mbuf);
 	msm_comm_vb2_buffer_done(inst, vb2);
-	mutex_unlock(&inst->bufq[CAPTURE_PORT].lock);
 	msm_vidc_debugfs_update(inst, MSM_VIDC_DEBUGFS_EVENT_FBD);
 	kref_put_mbuf(mbuf);
 
