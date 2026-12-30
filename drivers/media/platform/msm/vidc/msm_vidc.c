@@ -225,15 +225,9 @@ EXPORT_SYMBOL(msm_vidc_query_ctrl);
 int msm_vidc_s_fmt(void *instance, struct v4l2_format *f)
 {
 	struct msm_vidc_inst *inst = instance;
-	struct buf_queue *q;
 
 	if (!inst || !f)
 		return -EINVAL;
-
-	/* The buffers wouldn't fit any more, and the hardware may be using them */
-	q = msm_comm_get_vb2q(inst, f->type);
-	if (q && vb2_is_busy(&q->vb2_bufq))
-		return -EBUSY;
 
 	if (inst->session_type == MSM_VIDC_DECODER)
 		return msm_vdec_s_fmt(instance, f);
