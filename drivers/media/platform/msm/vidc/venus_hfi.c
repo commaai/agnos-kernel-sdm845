@@ -1572,10 +1572,10 @@ static int venus_hfi_session_init(void *device, void *session_id,
 		goto err_session_init_fail;
 	}
 
+	*new_session = s;
 	if (__iface_cmdq_write(dev, &pkt))
 		goto err_session_init_fail;
 
-	*new_session = s;
 	mutex_unlock(&dev->lock);
 	return 0;
 
