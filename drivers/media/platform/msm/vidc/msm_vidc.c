@@ -1153,9 +1153,7 @@ static inline int stop_streaming(struct msm_vidc_inst *inst)
 {
 	int rc = 0;
 
-	/* A client that closes without STREAMOFF gets here from vb2's cleanup */
-	if (inst->state != MSM_VIDC_CORE_UNINIT)
-		rc = msm_comm_try_state(inst, MSM_VIDC_RELEASE_RESOURCES_DONE);
+	rc = msm_comm_try_state(inst, MSM_VIDC_RELEASE_RESOURCES_DONE);
 	if (rc)
 		dprintk(VIDC_ERR,
 			"Failed to move inst: %pK to state %d\n",
