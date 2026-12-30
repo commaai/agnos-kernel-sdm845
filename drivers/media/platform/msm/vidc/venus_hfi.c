@@ -3289,34 +3289,28 @@ static struct venus_hfi_device *__get_device(u32 device_id,
 
 void venus_hfi_delete_device(void *device)
 {
-	struct venus_hfi_device *dev = device;
+	struct venus_hfi_device *close, *tmp, *dev;
 
 	if (!device)
 		return;
 
-	/* The firmware stays loaded after the last client is gone */
-	mutex_lock(&dev->lock);
-	if (dev->state != VENUS_STATE_DEINIT)
-		__resume(dev);
-	__set_state(dev, VENUS_STATE_DEINIT);
-	__unload_fw(dev);
-	mutex_unlock(&dev->lock);
+	dev = (struct venus_hfi_device *) device;
 
-	/* Both work items look the device up in hal_ctxt */
-	cancel_delayed_work_sync(&venus_hfi_pm_work);
-	disable_irq(dev->hal_data->irq);
-	flush_work(&venus_hfi_work);
-	free_irq(dev->hal_data->irq, dev);
-	destroy_workqueue(dev->vidc_workq);
-	destroy_workqueue(dev->venus_pm_workq);
-
-	hal_ctxt.dev_count--;
-	list_del(&dev->list);
-	mutex_destroy(&dev->lock);
-	kfree(dev->hal_data);
-	kfree(dev->response_pkt);
-	kfree(dev->raw_packet);
-	kfree(dev);
+	list_for_each_entry_safe(close, tmp, &hal_ctxt.dev_head, list) {
+		if (close->hal_data->irq == dev->hal_data->irq) {
+			hal_ctxt.dev_count--;
+			list_del(&close->list);
+			mutex_destroy(&close->lock);
+			destroy_workqueue(close->vidc_workq);
+			destroy_workqueue(close->venus_pm_workq);
+			free_irq(dev->hal_data->irq, close);
+			kfree(close->hal_data);
+			kfree(close->response_pkt);
+			kfree(close->raw_packet);
+			kfree(close);
+			break;
+		}
+	}
 }
 
 static void venus_init_hfi_callbacks(struct hfi_device *hdev)

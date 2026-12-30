@@ -311,18 +311,8 @@ static const struct v4l2_file_operations msm_v4l2_vidc_fops = {
 	.poll = msm_v4l2_poll,
 };
 
-/* The last file is closed, and V4L2 is done with vdev */
-static void msm_vidc_release_video_device(struct video_device *vdev)
+static void msm_vidc_release_video_device(struct video_device *pvdev)
 {
-	complete(&container_of(vdev, struct msm_video_device, vdev)->released);
-}
-
-static void msm_vidc_unregister_video_device(struct msm_vidc_core *core,
-		enum session_type type)
-{
-	/* Someone may have opened it already when probe fails */
-	video_unregister_device(&core->vdev[type].vdev);
-	wait_for_completion(&core->vdev[type].released);
 }
 
 static int msm_vidc_initialize_core(struct platform_device *pdev,
@@ -479,7 +469,6 @@ static int msm_vidc_register_video_device(struct msm_vidc_core *core,
 	vdev->device_caps = V4L2_CAP_VIDEO_CAPTURE_MPLANE |
 		V4L2_CAP_VIDEO_OUTPUT_MPLANE | V4L2_CAP_STREAMING;
 	core->vdev[type].type = type;
-	init_completion(&core->vdev[type].released);
 	video_set_drvdata(vdev, core);
 
 	rc = video_register_device(vdev, VFL_TYPE_VIDEO, nr);
@@ -502,23 +491,8 @@ static int msm_vidc_register_video_device(struct msm_vidc_core *core,
 	return 0;
 
 err_unregister:
-	msm_vidc_unregister_video_device(core, type);
+	video_unregister_device(vdev);
 	return rc;
-}
-
-/* Once there are no more sessions */
-static void msm_vidc_deinit_device(struct msm_vidc_core *core)
-{
-	cancel_delayed_work_sync(&core->fw_unload_work);
-
-	mutex_lock(&vidc_driver->lock);
-	list_del(&core->list);
-	vidc_driver->num_cores--;
-	mutex_unlock(&vidc_driver->lock);
-
-	debugfs_remove_recursive(core->debugfs_root);
-	vidc_hfi_deinitialize(core->hfi_type, core->device);
-	kfree(core->capabilities);
 }
 
 static int msm_vidc_probe(struct platform_device *pdev)
@@ -577,11 +551,16 @@ static int msm_vidc_probe(struct platform_device *pdev)
 	return 0;
 
 err_enc_register:
-	msm_vidc_unregister_video_device(core, MSM_VIDC_DECODER);
+	video_unregister_device(&core->vdev[MSM_VIDC_DECODER].vdev);
 err_dec_register:
 	sysfs_remove_group(&pdev->dev.kobj, &msm_vidc_core_attr_group);
 err_sysfs:
-	msm_vidc_deinit_device(core);
+	mutex_lock(&vidc_driver->lock);
+	list_del(&core->list);
+	vidc_driver->num_cores--;
+	mutex_unlock(&vidc_driver->lock);
+	debugfs_remove_recursive(core->debugfs_root);
+	vidc_hfi_deinitialize(core->hfi_type, core->device);
 err_hfi_init:
 	v4l2_device_unregister(&core->v4l2_dev);
 err_core_init:
@@ -589,23 +568,6 @@ err_core_init:
 	kfree(core->vote_data);
 	kfree(core);
 	return rc;
-}
-
-/* Open files hold a reference to the module, so there are no sessions here */
-static void msm_vidc_remove(struct platform_device *pdev)
-{
-	struct msm_vidc_core *core = dev_get_drvdata(&pdev->dev);
-
-	msm_vidc_unregister_video_device(core, MSM_VIDC_ENCODER);
-	msm_vidc_unregister_video_device(core, MSM_VIDC_DECODER);
-	sysfs_remove_group(&pdev->dev.kobj, &msm_vidc_core_attr_group);
-	msm_vidc_deinit_device(core);
-	v4l2_device_unregister(&core->v4l2_dev);
-
-	dev_set_drvdata(&pdev->dev, NULL);
-	kfree(core->vote_data);
-	mutex_destroy(&core->lock);
-	kfree(core);
 }
 
 static int msm_vidc_pm_suspend(struct device *dev)
@@ -640,10 +602,8 @@ static const struct dev_pm_ops msm_vidc_pm_ops = {
 
 static struct platform_driver msm_vidc_driver = {
 	.probe = msm_vidc_probe,
-	.remove = msm_vidc_remove,
 	.driver = {
 		.name = "msm_vidc_v4l2",
-		/* Only rmmod waits for the last session to end */
 		.suppress_bind_attrs = true,
 		.of_match_table = msm_vidc_dt_match,
 		.pm = pm_sleep_ptr(&msm_vidc_pm_ops),
@@ -678,17 +638,7 @@ static int __init msm_vidc_init(void)
 	return rc;
 }
 
-static void __exit msm_vidc_exit(void)
-{
-	platform_driver_unregister(&msm_vidc_driver);
-	debugfs_remove_recursive(vidc_driver->debugfs_root);
-	mutex_destroy(&vidc_driver->lock);
-	kfree(vidc_driver);
-	vidc_driver = NULL;
-}
-
 module_init(msm_vidc_init);
-module_exit(msm_vidc_exit);
 
 MODULE_DESCRIPTION("Qualcomm msm_vidc video encoder and decoder");
 MODULE_LICENSE("GPL v2");

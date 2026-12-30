@@ -251,7 +251,6 @@ struct msm_vidc_drv {
 struct msm_video_device {
 	int type;
 	struct video_device vdev;
-	struct completion released;
 };
 
 struct session_crop {
