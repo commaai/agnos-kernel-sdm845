@@ -622,10 +622,5 @@ int cam_res_mgr_init(void)
 	return platform_driver_register(&cam_res_mgr_driver);
 }
 
-void cam_res_mgr_exit(void)
-{
-	platform_driver_unregister(&cam_res_mgr_driver);
-}
-
 MODULE_DESCRIPTION("Camera resource manager driver");
 MODULE_LICENSE("GPL v2");

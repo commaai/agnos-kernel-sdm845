@@ -50,10 +50,5 @@ int cam_ife_csid170_init_module(void)
 	return platform_driver_register(&cam_ife_csid170_driver);
 }
 
-void cam_ife_csid170_exit_module(void)
-{
-	platform_driver_unregister(&cam_ife_csid170_driver);
-}
-
 MODULE_DESCRIPTION("CAM IFE_CSID170 driver");
 MODULE_LICENSE("GPL v2");

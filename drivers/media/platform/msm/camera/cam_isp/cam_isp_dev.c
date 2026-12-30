@@ -23,7 +23,6 @@
 #include "cam_isp_log.h"
 #include "cam_hw_mgr_intf.h"
 #include "cam_isp_hw_mgr_intf.h"
-#include "cam_ife_hw_mgr.h"
 #include "cam_node.h"
 #include "cam_debug_util.h"
 #include "cam_smmu_api.h"
@@ -112,7 +111,6 @@ static void cam_isp_dev_remove(struct platform_device *pdev)
 				 i);
 	}
 
-	cam_ife_hw_mgr_deinit(g_isp_dev.sd.token);
 	rc = cam_subdev_remove(&g_isp_dev.sd);
 	if (rc)
 		CAM_ERR(CAM_ISP, "Unregister failed");
@@ -199,11 +197,6 @@ static struct platform_driver isp_driver = {
 int cam_isp_dev_init_module(void)
 {
 	return platform_driver_register(&isp_driver);
-}
-
-void cam_isp_dev_exit_module(void)
-{
-	platform_driver_unregister(&isp_driver);
 }
 
 MODULE_DESCRIPTION("MSM ISP driver");

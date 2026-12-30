@@ -1057,18 +1057,19 @@ vdev_fail:
 
 static void cam_sync_remove(struct platform_device *pdev)
 {
-	destroy_workqueue(sync_dev->work_queue);
-	media_entity_cleanup(&sync_dev->vdev->entity);
-	video_unregister_device(sync_dev->vdev);
-	v4l2_device_unregister(&sync_dev->v4l2_dev);
+	v4l2_device_unregister(sync_dev->vdev->v4l2_dev);
 	cam_sync_media_controller_cleanup(sync_dev);
+	video_device_release(sync_dev->vdev);
 	debugfs_remove_recursive(sync_dev->dentry);
 	sync_dev->dentry = NULL;
 	kfree(sync_dev);
 	sync_dev = NULL;
 }
 
-static struct platform_device *cam_sync_device;
+static struct platform_device cam_sync_device = {
+	.name = "cam_sync",
+	.id = -1,
+};
 
 static struct platform_driver cam_sync_driver = {
 	.probe = cam_sync_probe,
@@ -1084,20 +1085,11 @@ int cam_sync_init(void)
 {
 	int rc;
 
-	cam_sync_device = platform_device_register_simple("cam_sync", -1, NULL, 0);
-	if (IS_ERR(cam_sync_device))
-		return PTR_ERR(cam_sync_device);
-
-	rc = platform_driver_register(&cam_sync_driver);
+	rc = platform_device_register(&cam_sync_device);
 	if (rc)
-		platform_device_unregister(cam_sync_device);
-	return rc;
-}
+		return -ENODEV;
 
-void cam_sync_exit(void)
-{
-	platform_driver_unregister(&cam_sync_driver);
-	platform_device_unregister(cam_sync_device);
+	return platform_driver_register(&cam_sync_driver);
 }
 
 MODULE_DESCRIPTION("Camera sync driver");

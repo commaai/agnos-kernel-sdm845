@@ -343,10 +343,8 @@ static void cam_cci_device_remove(struct platform_device *pdev)
 		v4l2_get_subdevdata(subdev);
 
 	cam_cpas_unregister_client(cci_dev->cpas_handle);
-	cam_unregister_subdev(&cci_dev->v4l2_dev_str);
-	g_cci_subdev = NULL;
 	cam_cci_soc_remove(pdev, cci_dev);
-	kfree(cci_dev);
+	devm_kfree(&pdev->dev, cci_dev);
 }
 
 static const struct of_device_id cam_cci_dt_match[] = {
@@ -370,11 +368,6 @@ static struct platform_driver cci_driver = {
 int cam_cci_init_module(void)
 {
 	return platform_driver_register(&cci_driver);
-}
-
-void cam_cci_exit_module(void)
-{
-	platform_driver_unregister(&cci_driver);
 }
 
 MODULE_DESCRIPTION("MSM CCI driver");

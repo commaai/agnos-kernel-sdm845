@@ -2387,12 +2387,7 @@ static void cam_smmu_release_cb(struct platform_device *pdev)
 	for (i = 0; i < iommu_cb_set.cb_num; i++)
 		cam_smmu_deinit_cb(&iommu_cb_set.cb_info[i]);
 
-	/* No domain, no more faults: let the worker finish the queued ones */
-	flush_work(&iommu_cb_set.smmu_work);
-
-	cam_smmu_reset_iommu_table(CAM_SMMU_TABLE_DEINIT);
 	devm_kfree(&pdev->dev, iommu_cb_set.cb_info);
-	iommu_cb_set.cb_info = NULL;
 	iommu_cb_set.cb_num = 0;
 }
 
@@ -2807,17 +2802,12 @@ static int cam_smmu_probe(struct platform_device *pdev)
 	return rc;
 }
 
-/* platform_driver .remove returns void. */
 static void cam_smmu_remove(struct platform_device *pdev)
 {
-	if (of_device_is_compatible(pdev->dev.of_node, "qcom,msm-cam-smmu")) {
+	/* release all the context banks and memory allocated */
+	cam_smmu_reset_iommu_table(CAM_SMMU_TABLE_DEINIT);
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,msm-cam-smmu"))
 		cam_smmu_release_cb(pdev);
-		of_platform_depopulate(&pdev->dev);
-	} else if (icp_fw.fw_dev == &pdev->dev) {
-		if (icp_fw.fw_kva)
-			memunmap(icp_fw.fw_kva);
-		memset(&icp_fw, 0, sizeof(icp_fw));
-	}
 }
 
 static struct platform_driver cam_smmu_driver = {
@@ -2834,11 +2824,6 @@ static struct platform_driver cam_smmu_driver = {
 int cam_smmu_init_module(void)
 {
 	return platform_driver_register(&cam_smmu_driver);
-}
-
-void cam_smmu_exit_module(void)
-{
-	platform_driver_unregister(&cam_smmu_driver);
 }
 
 MODULE_DESCRIPTION("MSM Camera SMMU driver");

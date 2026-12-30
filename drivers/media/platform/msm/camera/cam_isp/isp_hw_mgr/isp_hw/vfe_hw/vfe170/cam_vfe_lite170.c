@@ -41,10 +41,5 @@ int cam_vfe_lite170_init_module(void)
 	return platform_driver_register(&cam_vfe170_driver);
 }
 
-void cam_vfe_lite170_exit_module(void)
-{
-	platform_driver_unregister(&cam_vfe170_driver);
-}
-
 MODULE_DESCRIPTION("CAM VFE170 driver");
 MODULE_LICENSE("GPL v2");

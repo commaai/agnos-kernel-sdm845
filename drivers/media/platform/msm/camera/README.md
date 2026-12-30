@@ -9,8 +9,8 @@ has an ISP.
 agnos-builder's `build_kernel.sh` builds it. Only the objects listed in `Kbuild`
 are built, which leaves out every block openpilot's camerad never opens.
 
-- `spectra_module.c` registers the components in dependency order and
-  unregisters them in reverse.
+- `spectra_module.c` registers the components in dependency order. Like the
+  built-in driver of the 4.9 kernel, the module can't be unloaded.
 - The headers for userspace are in `include/uapi/media`. `build_kernel.sh`
   copies them to `uapi/` here and installs them as they are, so they have to
   look like `headers_install` output.

@@ -145,7 +145,6 @@ static void cam_sensor_platform_remove(struct platform_device *pdev)
 	}
 
 	soc_info = &s_ctrl->soc_info;
-	cam_unregister_subdev(&s_ctrl->v4l2_dev_str);
 	for (i = 0; i < soc_info->num_clk; i++)
 		devm_clk_put(soc_info->dev, soc_info->clk[i]);
 
@@ -259,11 +258,6 @@ int cam_sensor_driver_init(void)
 	}
 
 	return rc;
-}
-
-void cam_sensor_driver_exit(void)
-{
-	platform_driver_unregister(&cam_sensor_platform_driver);
 }
 
 MODULE_DESCRIPTION("cam_sensor_driver");

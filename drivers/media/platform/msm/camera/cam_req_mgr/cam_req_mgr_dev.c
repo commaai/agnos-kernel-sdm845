@@ -649,14 +649,11 @@ EXPORT_SYMBOL(cam_unregister_subdev);
 static void cam_req_mgr_remove(struct platform_device *pdev)
 {
 	cam_req_mgr_core_device_deinit();
-	kmem_cache_destroy(g_cam_req_mgr_timer_cachep);
-	g_cam_req_mgr_timer_cachep = NULL;
 	cam_req_mgr_util_deinit();
 	cam_media_device_cleanup();
 	cam_video_device_cleanup();
 	cam_v4l2_device_cleanup();
 	mutex_destroy(&g_dev.dev_lock);
-	mutex_destroy(&g_dev.cam_lock);
 	g_dev.state = false;
 	g_dev.subdev_nodes_created = false;
 }
@@ -802,11 +799,6 @@ int cam_req_mgr_init(void)
 int cam_req_mgr_late_init(void)
 {
 	return cam_dev_mgr_create_subdev_nodes();
-}
-
-void cam_req_mgr_exit(void)
-{
-	platform_driver_unregister(&cam_req_mgr_driver);
 }
 
 MODULE_DESCRIPTION("Camera Request Manager");

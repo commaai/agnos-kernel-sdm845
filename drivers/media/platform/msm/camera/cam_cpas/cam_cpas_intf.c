@@ -652,10 +652,5 @@ int cam_cpas_dev_init_module(void)
 	return platform_driver_register(&cam_cpas_driver);
 }
 
-void cam_cpas_dev_exit_module(void)
-{
-	platform_driver_unregister(&cam_cpas_driver);
-}
-
 MODULE_DESCRIPTION("MSM CPAS driver");
 MODULE_LICENSE("GPL v2");

@@ -4322,24 +4322,6 @@ err:
 	return -ENOMEM;
 }
 
-void cam_ife_hw_mgr_deinit(void *token)
-{
-	int i;
-
-	cam_smmu_unset_client_page_fault_handler(
-		g_ife_hw_mgr.mgr_common.img_iommu_hdl, token);
-	debugfs_remove_recursive(g_ife_hw_mgr.debug_cfg.dentry);
-	cam_req_mgr_workq_destroy(&g_ife_hw_mgr.workq);
-	for (i = 0; i < CAM_CTX_MAX; i++) {
-		cam_tasklet_deinit(&g_ife_hw_mgr.mgr_common.tasklet_pool[i]);
-		kfree(g_ife_hw_mgr.ctx_pool[i].cdm_cmd);
-	}
-	cam_smmu_ops(g_ife_hw_mgr.mgr_common.img_iommu_hdl, CAM_SMMU_DETACH);
-	cam_smmu_destroy_handle(g_ife_hw_mgr.mgr_common.img_iommu_hdl);
-	cam_smmu_destroy_handle(g_ife_hw_mgr.mgr_common.img_iommu_hdl_secure);
-	mutex_destroy(&g_ife_hw_mgr.ctx_mutex);
-}
-
 int cam_ife_hw_mgr_init(struct cam_hw_mgr_intf *hw_mgr_intf, int *iommu_hdl)
 {
 	int rc = -EFAULT;
