@@ -6511,12 +6511,10 @@ struct msm_vidc_buffer *msm_comm_get_vidc_buffer(struct msm_vidc_inst *inst,
 		msm_smem_put_dma_buf((struct dma_buf *)dma_planes[i]);
 	}
 
-	/* The same dma_buf on the other port is another buffer */
 	mutex_lock(&inst->registeredbufs.lock);
 	if (inst->session_type == MSM_VIDC_DECODER) {
 		list_for_each_entry(mbuf, &inst->registeredbufs.list, list) {
-			if (mbuf->vvb.vb2_buf.type == vb2->type &&
-				msm_comm_compare_dma_planes(inst, mbuf,
+			if (msm_comm_compare_dma_planes(inst, mbuf,
 					dma_planes)) {
 				found = true;
 				break;
@@ -6530,8 +6528,7 @@ struct msm_vidc_buffer *msm_comm_get_vidc_buffer(struct msm_vidc_inst *inst,
 		 * fd so that it will be treated as new msm_vidc_buffer.
 		 */
 		list_for_each_entry(mbuf, &inst->registeredbufs.list, list) {
-			if (mbuf->vvb.vb2_buf.type == vb2->type &&
-				msm_comm_compare_vb2_planes(inst, mbuf, vb2)) {
+			if (msm_comm_compare_vb2_planes(inst, mbuf, vb2)) {
 				found = true;
 				break;
 			}
@@ -6590,8 +6587,7 @@ struct msm_vidc_buffer *msm_comm_get_vidc_buffer(struct msm_vidc_inst *inst,
 			 */
 			list_for_each_entry(temp, &inst->registeredbufs.list,
 						list) {
-				if (temp->vvb.vb2_buf.type == vb2->type &&
-					msm_comm_compare_dma_plane(inst, temp,
+				if (msm_comm_compare_dma_plane(inst, temp,
 						dma_planes, 0)) {
 					found_plane0 = true;
 					break;
@@ -6650,8 +6646,8 @@ void msm_comm_put_vidc_buffer(struct msm_vidc_inst *inst,
 	mutex_lock(&inst->registeredbufs.lock);
 	/* check if mbuf was not removed by any chance */
 	list_for_each_entry(temp, &inst->registeredbufs.list, list) {
-		/* Another buffer can have the same planes */
-		if (temp == mbuf) {
+		if (msm_comm_compare_vb2_planes(inst, mbuf,
+				&temp->vvb.vb2_buf)) {
 			found = true;
 			break;
 		}
@@ -6703,8 +6699,8 @@ void handle_release_buffer_reference(struct msm_vidc_inst *inst,
 	found = false;
 	/* check if mbuf was not removed by any chance */
 	list_for_each_entry(temp, &inst->registeredbufs.list, list) {
-		/* Another buffer can have the same planes */
-		if (temp == mbuf) {
+		if (msm_comm_compare_vb2_planes(inst, mbuf,
+				&temp->vvb.vb2_buf)) {
 			found = true;
 			break;
 		}
@@ -6745,11 +6741,8 @@ void handle_release_buffer_reference(struct msm_vidc_inst *inst,
 	 */
 	found = false;
 	list_for_each_entry(temp, &inst->registeredbufs.list, list) {
-		if (temp->vvb.vb2_buf.type == mbuf->vvb.vb2_buf.type &&
-			msm_comm_compare_vb2_plane(inst, mbuf,
+		if (msm_comm_compare_vb2_plane(inst, mbuf,
 				&temp->vvb.vb2_buf, 0)) {
-			/* in case 2 mbuf is off the list already */
-			mbuf = temp;
 			found = true;
 			break;
 		}
