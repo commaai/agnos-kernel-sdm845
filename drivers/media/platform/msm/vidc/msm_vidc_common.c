@@ -5642,15 +5642,6 @@ int msm_vidc_check_session_supported(struct msm_vidc_inst *inst)
 			rotation, output_width, output_height);
 	}
 
-	/* The firmware gets this size too */
-	if (!rc && (input_width > capability->width.max ||
-		(u64)input_width * input_height >
-		(u64)capability->width.max * capability->height.max)) {
-		dprintk(VIDC_ERR, "Unsupported input WxH = (%u)x(%u)\n",
-			input_width, input_height);
-		rc = -ENOTSUPP;
-	}
-
 	if (!rc) {
 		if (output_width < capability->width.min ||
 			output_height < capability->height.min) {
