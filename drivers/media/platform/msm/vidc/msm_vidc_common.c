@@ -3872,8 +3872,6 @@ int msm_vidc_send_pending_eos_buffers(struct msm_vidc_inst *inst)
 
 	mutex_lock(&inst->eosbufs.lock);
 	list_for_each_entry_safe(binfo, temp, &inst->eosbufs.list, list) {
-		if (binfo->sent)
-			continue;
 		data.alloc_len = binfo->smem.size;
 		data.device_addr = binfo->smem.device_addr;
 		data.buffer_type = HAL_BUFFER_INPUT;
@@ -3889,13 +3887,6 @@ int msm_vidc_send_pending_eos_buffers(struct msm_vidc_inst *inst)
 
 		rc = call_hfi_op(hdev, session_etb, inst->session,
 				&data);
-		if (rc) {
-			list_del(&binfo->list);
-			msm_comm_smem_free(inst, &binfo->smem);
-			kfree(binfo);
-			break;
-		}
-		binfo->sent = true;
 	}
 	mutex_unlock(&inst->eosbufs.lock);
 
@@ -4012,6 +4003,8 @@ int msm_vidc_comm_cmd(void *instance, union msm_v4l2_cmd *cmd)
 		if (rc) {
 			dprintk(VIDC_ERR,
 				"Failed pending_eos_buffers sending\n");
+			list_del(&binfo->list);
+			kfree(binfo);
 			break;
 		}
 		break;
