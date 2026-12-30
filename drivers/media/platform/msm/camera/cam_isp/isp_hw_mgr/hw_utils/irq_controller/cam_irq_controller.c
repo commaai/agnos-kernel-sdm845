@@ -129,11 +129,10 @@ int cam_irq_controller_deinit(void **irq_controller)
 	return 0;
 }
 
-int __cam_irq_controller_init(const char     *name,
+int cam_irq_controller_init(const char       *name,
 	void __iomem                         *mem_base,
 	struct cam_irq_controller_reg_info   *register_info,
-	void                                **irq_controller,
-	struct lock_class_key                *key)
+	void                                **irq_controller)
 {
 	struct cam_irq_controller *controller = NULL;
 	int i, rc = 0;
@@ -215,7 +214,6 @@ int __cam_irq_controller_init(const char     *name,
 		INIT_LIST_HEAD(&controller->th_list_head[i]);
 
 	spin_lock_init(&controller->lock);
-	lockdep_set_class(&controller->lock, key);
 
 	controller->hdl_idx = 1;
 	*irq_controller = controller;

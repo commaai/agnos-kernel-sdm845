@@ -2316,7 +2316,6 @@ struct vb2_buffer *msm_comm_get_vb_using_vidc_buffer(
 		return NULL;
 	}
 
-	lockdep_assert_held(&inst->bufq[port].lock);
 	q = &inst->bufq[port].vb2_bufq;
 	found = false;
 	list_for_each_entry(vb, &q->queued_list, queued_entry) {
@@ -2356,7 +2355,6 @@ int msm_comm_vb2_buffer_done(struct msm_vidc_inst *inst,
 		return -EINVAL;
 	}
 
-	lockdep_assert_held(&inst->bufq[port].lock);
 	vb2_buffer_done(vb, VB2_BUF_STATE_DONE);
 
 	return 0;

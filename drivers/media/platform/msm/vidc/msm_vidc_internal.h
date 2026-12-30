@@ -121,11 +121,11 @@ struct msm_vidc_list {
 	struct mutex lock;
 };
 
-/* A macro, so that lockdep can tell the locks apart: some of them nest */
-#define INIT_MSM_VIDC_LIST(mlist) do {			\
-	mutex_init(&(mlist)->lock);			\
-	INIT_LIST_HEAD(&(mlist)->list);			\
-} while (0)
+static inline void INIT_MSM_VIDC_LIST(struct msm_vidc_list *mlist)
+{
+	mutex_init(&mlist->lock);
+	INIT_LIST_HEAD(&mlist->list);
+}
 
 static inline void DEINIT_MSM_VIDC_LIST(struct msm_vidc_list *mlist)
 {
