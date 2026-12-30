@@ -781,10 +781,10 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 
 	return rc;
 multi_map_fail:
-	for (--i; i >= 0; i--)
+	for (--i; i > 0; i--)
 		cam_smmu_unmap_user_iova(mmu_hdls[i],
 			fd,
-			region);
+			CAM_SMMU_REGION_IO);
 	return rc;
 
 }
@@ -922,12 +922,6 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd *cmd)
 		return -EINVAL;
 	}
 
-	idx = cam_mem_get_slot();
-	if (idx < 0) {
-		rc = -ENOMEM;
-		goto slot_fail;
-	}
-
 	if (cmd->flags & CAM_MEM_FLAG_HW_READ_WRITE) {
 		rc = cam_mem_util_map_hw_va(cmd->flags,
 			cmd->mmu_hdls,
@@ -940,6 +934,12 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd *cmd)
 			goto map_fail;
 	} else {
 		len = dmabuf->size;
+	}
+
+	idx = cam_mem_get_slot();
+	if (idx < 0) {
+		rc = -ENOMEM;
+		goto map_fail;
 	}
 
 	mutex_lock(&tbl.bufq[idx].q_lock);
@@ -967,8 +967,6 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd *cmd)
 	return rc;
 
 map_fail:
-	cam_mem_put_slot(idx);
-slot_fail:
 	dma_buf_put(dmabuf);
 	return rc;
 }
