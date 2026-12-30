@@ -5261,9 +5261,6 @@ int msm_comm_flush(struct msm_vidc_inst *inst, u32 flags)
 		return 0;
 	}
 
-	/* QBUF holds bufq.lock when it takes the locks below */
-	mutex_lock(&inst->bufq[OUTPUT_PORT].lock);
-	mutex_lock(&inst->bufq[CAPTURE_PORT].lock);
 	mutex_lock(&inst->flush_lock);
 	/* enable in flush */
 	inst->in_flush = true;
@@ -5307,8 +5304,6 @@ int msm_comm_flush(struct msm_vidc_inst *inst, u32 flags)
 		}
 	}
 	mutex_unlock(&inst->registeredbufs.lock);
-	mutex_unlock(&inst->bufq[CAPTURE_PORT].lock);
-	mutex_unlock(&inst->bufq[OUTPUT_PORT].lock);
 
 	hdev = inst->core->device;
 	if (ip_flush) {
@@ -6711,8 +6706,6 @@ void handle_release_buffer_reference(struct msm_vidc_inst *inst,
 	bool found = false;
 	int i = 0;
 
-	/* QBUF holds bufq.lock when it takes registeredbufs.lock */
-	mutex_lock(&inst->bufq[CAPTURE_PORT].lock);
 	mutex_lock(&inst->flush_lock);
 	mutex_lock(&inst->registeredbufs.lock);
 	found = false;
@@ -6799,7 +6792,6 @@ unlock:
 				"rbr qbuf failed", inst, mbuf);
 	}
 	mutex_unlock(&inst->flush_lock);
-	mutex_unlock(&inst->bufq[CAPTURE_PORT].lock);
 }
 
 int msm_comm_unmap_vidc_buffer(struct msm_vidc_inst *inst,
