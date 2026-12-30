@@ -1862,13 +1862,12 @@ int msm_vidc_destroy(struct msm_vidc_inst *inst)
 	list_del(&inst->list);
 	mutex_unlock(&core->lock);
 
+	msm_comm_ctrl_deinit(inst);
+
 	v4l2_fh_exit(&inst->event_handler);
 
-	/* This stops queues that are still streaming, which needs the controls */
 	for (i = 0; i < MAX_PORT_NUM; i++)
 		vb2_queue_release(&inst->bufq[i].vb2_bufq);
-
-	msm_comm_ctrl_deinit(inst);
 
 	DEINIT_MSM_VIDC_LIST(&inst->scratchbufs);
 	DEINIT_MSM_VIDC_LIST(&inst->persistbufs);
