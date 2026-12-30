@@ -801,21 +801,6 @@ end:
 }
 
 
-static int __cam_isp_ctx_buf_done_in_sof(struct cam_isp_context *ctx_isp,
-	void *evt_data)
-{
-	if (!list_empty(&ctx_isp->base->active_req_list) ||
-		ctx_isp->active_req_cnt) {
-		CAM_ERR(CAM_ISP, "Buffer done in SOF with active requests");
-		__cam_isp_ctx_dump_state_monitor_array(ctx_isp);
-		return -EINVAL;
-	}
-
-	/* Full flush can restart output before a new request is active. */
-	return __cam_isp_ctx_handle_buf_done_in_activated_state(ctx_isp,
-		evt_data, 0);
-}
-
 static int __cam_isp_ctx_buf_done_in_applied(struct cam_isp_context *ctx_isp,
 	void *evt_data)
 {
@@ -1120,7 +1105,7 @@ static struct cam_isp_ctx_irq_ops
 			__cam_isp_ctx_reg_upd_in_sof,
 			__cam_isp_ctx_notify_sof_in_actived_state,
 			__cam_isp_ctx_notify_eof_in_actived_state,
-			__cam_isp_ctx_buf_done_in_sof,
+			NULL,
 		},
 	},
 	/* APPLIED */
@@ -1418,12 +1403,10 @@ static int __cam_isp_ctx_flush_req_in_top_state(
 	spin_unlock_bh(&ctx->lock);
 
 	if (flush_req->type == CAM_REQ_MGR_FLUSH_TYPE_ALL) {
-		/* Userspace may requeue requests whose SOF events it never received. */
 		/* if active and wait list are empty, return */
 		spin_lock_bh(&ctx->lock);
 		if ((list_empty(&ctx->wait_req_list)) &&
 			(list_empty(&ctx->active_req_list))) {
-			ctx_isp->reported_req_id = 0;
 			spin_unlock_bh(&ctx->lock);
 			CAM_DBG(CAM_ISP, "active and wait list are empty");
 			goto end;
@@ -1446,9 +1429,6 @@ static int __cam_isp_ctx_flush_req_in_top_state(
 		rc = __cam_isp_ctx_flush_req(ctx, &ctx->active_req_list,
 		flush_req);
 		ctx_isp->active_req_cnt = 0;
-		ctx_isp->reported_req_id = 0;
-		/* No request remains applied when the hardware restarts. */
-		ctx_isp->substate_activated = CAM_ISP_CTX_ACTIVATED_SOF;
 		spin_unlock_bh(&ctx->lock);
 
 		/* Start hw */
@@ -1871,7 +1851,7 @@ static struct cam_isp_ctx_irq_ops
 			__cam_isp_ctx_reg_upd_in_sof,
 			NULL,
 			NULL,
-			__cam_isp_ctx_buf_done_in_sof,
+			NULL,
 		},
 	},
 	/* APPLIED */
