@@ -384,7 +384,7 @@ static int cam_cpas_util_vote_default_ahb_axi(struct cam_hw_info *cpas_hw,
 		}
 
 		if (soc_private->axi_camnoc_based) {
-			rc = cam_cpas_util_vote_bus_client_bw(
+			cam_cpas_util_vote_bus_client_bw(
 				&curr_port->camnoc_bus, 0, camnoc_bw, true);
 			if (rc) {
 				CAM_ERR(CAM_CPAS,
