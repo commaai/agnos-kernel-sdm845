@@ -2584,20 +2584,13 @@ err_no_work:
 		i < num_responses; ++i) {
 		struct msm_vidc_cb_info *r = &device->response_pkt[i];
 
-		/*
-		 * A SYS_ERROR invalidated the state itself, and it's what gets
-		 * the firmware restarted.
-		 */
-		if (!__core_in_valid_state(device) &&
-				r->response_type != HAL_SYS_ERROR) {
+		if (!__core_in_valid_state(device)) {
 			dprintk(VIDC_ERR,
 				"Ignore response %d of %d as device is in invalid state\n",
 				(i + 1), num_responses);
-			continue;
+			break;
 		}
 		device->callback(r->response_type, &r->response);
-		if (r->response_type == HAL_SYS_ERROR)
-			break;
 	}
 
 	/* We need re-enable the irq which was disabled in ISR handler */
